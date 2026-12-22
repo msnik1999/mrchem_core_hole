@@ -38,6 +38,7 @@
 
 #include "Orbital.h"
 #include "orbital_utils.h"
+#include "qmoperators/zc_switch.h"
 
 using mrcpp::FunctionNode;
 using mrcpp::FunctionTreeVector;
@@ -577,6 +578,7 @@ ComplexMatrix orbital::diagonalize(double prec, OrbitalVector &Phi, ComplexMatri
     mrcpp::print::header(2, "Diagonalizing Fock matrix");
 
     ComplexMatrix S_m12 = orbital::calc_lowdin_matrix(Phi);
+    ComplexMatrix F0 = F; // zc probe: ZC_DIAG_FULLF
     F = S_m12.adjoint() * F * S_m12;
 
     Timer diag_t;
@@ -588,10 +590,11 @@ ComplexMatrix orbital::diagonalize(double prec, OrbitalVector &Phi, ComplexMatri
     if (na > 0) math_utils::diagonalize_block(F, U, np, na);
     if (nb > 0) math_utils::diagonalize_block(F, U, np + na, nb);
     U = S_m12 * U;
+    if (zc_switch::diag_fullf()) F = U.adjoint() * F0 * U;
     mrcpp::print::time(2, "Diagonalizing matrix", diag_t);
 
     Timer rot_t;
-    mrcpp::rotate(Phi, U, prec);
+    zc_switch::rotate_inplace(Phi, U, prec);
     mrcpp::print::time(2, "Rotating orbitals", rot_t);
 
     mrcpp::print::footer(2, t_tot, 2);
@@ -615,7 +618,7 @@ ComplexMatrix orbital::orthonormalize(double prec, OrbitalVector &Phi, ComplexMa
     ComplexMatrix U = orbital::calc_lowdin_matrix(Phi);
 
     t_lap.start();
-    mrcpp::rotate(Phi, U, prec);
+    zc_switch::rotate_inplace(Phi, U, prec);
     mrcpp::print::time(2, "Rotating orbitals", t_lap);
 
     // Transform Fock matrix

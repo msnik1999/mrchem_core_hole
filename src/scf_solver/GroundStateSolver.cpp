@@ -30,6 +30,7 @@
 #include "HelmholtzVector.h"
 #include "KAIN.h"
 #include "zc_probe.h"
+#include "qmoperators/zc_switch.h"
 
 #include "chemistry/Molecule.h"
 #include "qmfunctions/Orbital.h"
@@ -458,6 +459,7 @@ bool GroundStateSolver::needLocalization(int nIter, bool converged) const {
  */
 bool GroundStateSolver::needDiagonalization(int nIter, bool converged) const {
     bool diag = false;
+    if (zc_switch::no_diag()) return false;
     if (this->localize) {
         diag = false;
     } else if (nIter <= 2 or converged) {

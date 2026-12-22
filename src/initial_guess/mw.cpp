@@ -31,6 +31,7 @@
 
 #include "qmfunctions/Orbital.h"
 #include "qmfunctions/orbital_utils.h"
+#include "qmoperators/zc_switch.h"
 #include "utils/print_utils.h"
 
 using mrcpp::Printer;
@@ -157,6 +158,28 @@ bool initial_guess::mw::project_mo(OrbitalVector &Phi, double prec, const std::s
                         iscomplex = true;
                         mrcpp::project(prec, Phi[i].complex(comp), phi_i.complex(comp));
                     } else Phi[i].alloc_comp(comp, true);
+                }
+            }
+            if (zc_switch::mw()) { // zc probe: file orbital vs projected orbital, per component (print only)
+                auto &fd = phi_i.func_ptr->data;
+                auto &pd = Phi[i].func_ptr->data;
+                std::string id = "ZCP|mw|file=" + mo_file.substr(mo_file.find_last_of('/') + 1) + "|rank=" + std::to_string(mrcpp::mpi::wrk_rank) + "|i=" + std::to_string(i);
+                zc_probe::emit(id + "|file_ncomp=" + std::to_string(fd.Ncomp) + "|file_real=" + std::to_string(fd.isreal) + "|file_cplx=" + std::to_string(fd.iscomplex) +
+                               "|file_conj=" + std::to_string(fd.conj) + "|file_n1=" + std::to_string(fd.n1[0]) + "|ncomp=" + std::to_string(pd.Ncomp) +
+                               "|real=" + std::to_string(pd.isreal) + "|cplx=" + std::to_string(pd.iscomplex) + "|n1=" + std::to_string(pd.n1[0]));
+                for (int c = 0; c < std::max(fd.Ncomp, pd.Ncomp) and c < 4; c++) {
+                    double fn = zc_probe::has_tree(phi_i, c) ? zc_probe::tree_sqnorm(phi_i, c) : -1.0;
+                    double pn = zc_probe::has_tree(Phi[i], c) ? zc_probe::tree_sqnorm(Phi[i], c) : -1.0;
+                    double dn = -1.0;
+                    if (fn >= 0.0 and pn >= 0.0) {
+                        ComplexDouble ov = 0.0;
+                        if (phi_i.isreal() and Phi[i].isreal()) ov = mrcpp::dot(*Phi[i].CompD[c], *phi_i.CompD[c]);
+                        if (phi_i.iscomplex() and Phi[i].iscomplex()) ov = mrcpp::dot(*Phi[i].CompC[c], *phi_i.CompC[c]);
+                        dn = fn + pn - 2.0 * ov.real();
+                    }
+                    zc_probe::emit(id + "|c=" + std::to_string(c) + "|file_c1re=" + zc_probe::num(fd.c1[c].real()) + "|file_c1im=" + zc_probe::num(fd.c1[c].imag()) +
+                                   "|c1re=" + zc_probe::num(pd.c1[c].real()) + "|c1im=" + zc_probe::num(pd.c1[c].imag()) + "|file_tn=" + zc_probe::num(fn) +
+                                   "|tn=" + zc_probe::num(pn) + "|diff2=" + zc_probe::num(dn));
                 }
             }
             std::stringstream o_txt;

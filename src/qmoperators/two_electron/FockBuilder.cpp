@@ -53,11 +53,32 @@
 #include <filesystem>
 
 #include "pseudopotential/projectorOperator.h"
+#include "qmoperators/zc_switch.h"
 
 using mrcpp::Printer;
 using mrcpp::Timer;
 
 namespace mrchem {
+
+/** @brief Probe switch ZC_2C_DERIV (zc_switch.h): momentum operator for the derivatives of the ZORA chi term.
+ *  Unset: p_kin itself (Derivatives.kinetic). Set: one process-wide operator with that derivative, (re)setup at prec. */
+static MomentumOperator &zc_zora_momentum(MomentumOperator &p_kin, double prec) {
+    const std::string &name = zc_switch::deriv_2c();
+    if (name.empty()) return p_kin;
+    static MomentumOperator *p_alt = nullptr; // never freed: lives until exit, avoids static destruction order issues
+    if (p_alt == nullptr) {
+        std::shared_ptr<mrcpp::DerivativeOperator<3>> D = nullptr;
+        if (name == "abgv_00") D = std::make_shared<mrcpp::ABGVOperator<3>>(*MRA, 0.0, 0.0);
+        if (name == "abgv_55") D = std::make_shared<mrcpp::ABGVOperator<3>>(*MRA, 0.5, 0.5);
+        if (name == "bspline") D = std::make_shared<mrcpp::BSOperator<3>>(*MRA, 1);
+        if (name == "ph") D = std::make_shared<mrcpp::PHOperator<3>>(*MRA, 1);
+        if (D == nullptr) MSG_ABORT("ZC_2C_DERIV: unknown derivative " << name);
+        p_alt = new MomentumOperator(D);
+    }
+    p_alt->clear();
+    p_alt->setup(prec);
+    return *p_alt;
+}
 
 /** @brief build the Fock operator once all contributions are in place
  *
@@ -232,7 +253,7 @@ SCFEnergy FockBuilder::trace(OrbitalVector &Phi, const Nuclei &nucs) {
         Ncomponents = mrcpp::mpi::allreduce_max(Ncomponents, mrcpp::mpi::comm_wrk);
         bool spinorial = ( Ncomponents > 1);
         //second term doesn't inclue Pauli matrices (i.e. spinorial is false) because (σ·p)(σ·p) = p^2
-        E_kin = qmoperator::calc_kinetic_trace(momentum(), *this->chi, Phi, spinorial).real() + qmoperator::calc_kinetic_trace(momentum(), Phi);
+        E_kin = qmoperator::calc_kinetic_trace(zc_zora_momentum(momentum(), this->prec), *this->chi, Phi, spinorial).real() + qmoperator::calc_kinetic_trace(momentum(), Phi);
     } else if (isX2C()){
         // Largely the same as ZORA, except without NR energy added, because it is not relevant. 
         // Could be merged with the ZORA condition above, but I think it is slightly more readable
@@ -291,7 +312,7 @@ ComplexMatrix FockBuilder::operator()(OrbitalVector &bra, OrbitalVector &ket) {
         }
         Ncomponents = mrcpp::mpi::allreduce_max(Ncomponents, mrcpp::mpi::comm_wrk);
         bool spinorial = (Ncomponents > 1); //assumes all orbitals have the same number of components
-        T_mat = qmoperator::calc_kinetic_matrix(momentum(), *this->chi, bra, ket, spinorial) + qmoperator::calc_kinetic_matrix(momentum(), bra, ket);
+        T_mat = qmoperator::calc_kinetic_matrix(zc_zora_momentum(momentum(), this->prec), *this->chi, bra, ket, spinorial) + qmoperator::calc_kinetic_matrix(momentum(), bra, ket);
     } else if (isX2C()) {
         //If we have spinors, the kinetic operator is of the form (σ·p)V(σ·p), with σ being a Pauli matrix.
         //What this boolean does is enabling the application of the Pauli matrices along the x,y,z momentum operators.
@@ -369,7 +390,8 @@ OrbitalVector FockBuilder::buildHelmholtzArgument(double prec, OrbitalVector Phi
         Ncomponents = mrcpp::mpi::allreduce_max(Ncomponents, mrcpp::mpi::comm_wrk);
         //note: the new formulation is practical for either NR or 2C, but 1C requires a different correction than 2C which is not implemented yet
         if (Ncomponents==1) out = buildHelmholtzArgumentZORA(Phi, Psi, F_mat.real().diagonal(), prec); 
-        if (Ncomponents>1) out = buildHelmholtzArgumentCompact(Phi, Psi, prec);
+        if (Ncomponents > 1 and not zc_switch::form_2c_kinv()) out = buildHelmholtzArgumentCompact(Phi, Psi, prec);
+        if (Ncomponents > 1 and zc_switch::form_2c_kinv()) out = buildHelmholtzArgumentZORA(Phi, Psi, F_mat.real().diagonal(), prec); // probe R-b
     } else if (isAZora()){
         out = buildHelmholtzArgumentZORA(Phi, Psi, F_mat.real().diagonal(), prec);
     } else {
@@ -389,7 +411,7 @@ OrbitalVector FockBuilder::buildHelmholtzArgumentZORA(OrbitalVector &Phi, Orbita
     // Get necessary operators
     double c = getLightSpeed();
     double two_cc = 2.0 * c * c;
-    MomentumOperator &p = momentum();
+    MomentumOperator &p = zc_zora_momentum(momentum(), prec);
     RankZeroOperator &V = potential();
     RankZeroOperator &chi = *this->chi;
     RankZeroOperator &chi_m1 = *this->chi_inv;
@@ -464,6 +486,7 @@ OrbitalVector FockBuilder::buildHelmholtzArgumentZORA(OrbitalVector &Phi, Orbita
         OrbitalVector orbTempZ = operSOZ(Phi);
         //adding the contributions together. Note that the coefficient is purely imaginary.
         for (int i = 0; i < Phi.size(); i++) {
+            if (not mrcpp::mpi::my_func(i)) continue; // probe R-b: this block runs for 2c ZORA only under ZC_2C_FORM=kinv
             mrcpp::apply_gamma(orbTempX[i], 1);
             mrcpp::apply_gamma(orbTempY[i], 2);
             mrcpp::apply_gamma(orbTempZ[i], 3);
@@ -542,7 +565,7 @@ OrbitalVector FockBuilder::buildHelmholtzArgumentCompact(OrbitalVector &Phi, Orb
     // Get necessary operators
     double c = getLightSpeed();
     double two_cc = 2.0 * c * c;
-    MomentumOperator &p = momentum();
+    MomentumOperator &p = zc_zora_momentum(momentum(), prec);
     RankZeroOperator &V = potential();
     RankZeroOperator &chi = *this->chi;
     // RankZeroOperator &chi_m1 = *this->chi_inv; //not needed in this formulation

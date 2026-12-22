@@ -52,6 +52,7 @@
 #include "qmfunctions/Orbital.h"
 #include "qmfunctions/density_utils.h"
 #include "qmfunctions/orbital_utils.h"
+#include "qmoperators/zc_switch.h"
 
 #include "qmoperators/one_electron/AZoraPotential.h"
 #include "qmoperators/one_electron/ElectricFieldOperator.h"
@@ -533,6 +534,7 @@ bool driver::scf::guess_orbitals(const json &json_guess, const json &json_occ, M
         success = initial_guess::chk::setup(Phi, file_chk);
     } else if (type == "mw") {
         success = initial_guess::mw::setup(Phi, prec, mw_p, mw_a, mw_b, n_components);
+        if (zc_switch::mw()) zc_probe::orbitals("mwread", -1, Phi); // zc probe: orbitals as handed to the SCF (after adjoin)
     } else if (type == "core") {
         success = initial_guess::core::setup(Phi, prec, nucs, zeta, n_components);
     } else if (type == "sad") {
@@ -610,7 +612,7 @@ bool driver::scf::guess_energy(const json &json_guess, Molecule &mol, FockBuilde
     F.clear();
 
 
-    if (not localize && rotate) orbital::diagonalize(prec, Phi, F_mat);
+    if (not localize && rotate && not zc_switch::no_diag()) orbital::diagonalize(prec, Phi, F_mat);
     if (plevel == 1) mrcpp::print::footer(1, t_scf, 2);
 
     Timer t_eps;
