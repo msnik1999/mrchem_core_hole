@@ -29,6 +29,7 @@
 #include "GroundStateSolver.h"
 #include "HelmholtzVector.h"
 #include "KAIN.h"
+#include "zc_probe.h"
 
 #include "chemistry/Molecule.h"
 #include "qmfunctions/Orbital.h"
@@ -273,6 +274,8 @@ json GroundStateSolver::optimize(Molecule &mol, FockBuilder &F) {
         printConvergenceRow(0);
     }
 
+    zc_probe::cycle(0, Phi_n, F_mat);
+
     int nIter = 0;
     bool converged = false;
     json_out["cycles"] = {};
@@ -300,6 +303,7 @@ json GroundStateSolver::optimize(Molecule &mol, FockBuilder &F) {
         // Apply Helmholtz operator
         OrbitalVector Psi = F.buildHelmholtzArgument(orb_prec, Phi_n, F_mat, L_mat);
         OrbitalVector Phi_np1 = H(Psi);
+        zc_probe::orbitals("helm", nIter, Phi_np1);
         Psi.clear();
         F.clear();
         // Orthonormalize
@@ -359,6 +363,7 @@ json GroundStateSolver::optimize(Molecule &mol, FockBuilder &F) {
         F.setup(orb_prec);
         F_mat = F(Phi_n, Phi_n);
         E_n = F.trace(Phi_n, nucs);
+        zc_probe::cycle(nIter, Phi_n, F_mat);
 
         // Collect convergence data
         this->error.push_back(err_t);
@@ -382,6 +387,8 @@ json GroundStateSolver::optimize(Molecule &mol, FockBuilder &F) {
             F.rotate(U_mat);
             kain.clear();
         }
+
+        zc_probe::carried(nIter, F_mat);
 
         // Save checkpoint file
         if (this->checkpoint) orbital::save_orbitals(Phi_n, this->chkFile);
