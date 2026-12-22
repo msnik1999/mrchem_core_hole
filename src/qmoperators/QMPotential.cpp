@@ -33,6 +33,7 @@
 #include "QMIdentity.h"
 #include "QMSpin.h"
 #include "utils/print_utils.h"
+#include "zc_switch.h"
 
 using mrcpp::FunctionTree;
 using mrcpp::FunctionTreeVector;
@@ -133,6 +134,7 @@ void QMPotential::calc(mrcpp::CompFunction<3> &out, mrcpp::CompFunction<3> &inp,
     if (out.isShared()) MSG_ABORT("Cannot share this function");
     if (inp.conjugate()) MSG_ERROR("Not implemented");
 
+    if (zc_switch::qmpot_base()) return calc_zc_base(out, inp, dagger);
     mrcpp::CompFunction<3> V = this->paramCopy(true); 
     mrcpp::deep_copy(V, *this); 
     double coef = 1.0;
@@ -144,7 +146,55 @@ void QMPotential::calc(mrcpp::CompFunction<3> &out, mrcpp::CompFunction<3> &inp,
         mrcpp::multiply(out, inp, *V.CompD[0], prec, false, false, dagger);
         //since we treat V as a functionTree we need to apply its prefactor c1 manually.
         for (int comp = 0; comp < out.Ncomp(); comp++) out.func_ptr->data.c1[comp] *= V.func_ptr->data.c1[0];
-    } 
+    }
+    if (zc_switch::nodes()) zc_nodes_line("branch", out, inp);
+}
+
+/** @brief ZC_QMPOT=base: QMPotential::calc as at the merge-base (zora-convergence probe scaffold only)
+ *
+ * No deep copy of V, output grid = input grid, at most adap_build extra levels (merge-base:
+ * mrcpp::multiply(prec, out, coef, inp, V, adap)). The dagger flag is passed on as the branch does.
+ * A multi-component input with a single-component V (2c spinor) has no merge-base counterpart: each
+ * component is multiplied with V by the same bounded tree multiply, otherwise exactly as the branch's
+ * mrcpp::multiply(CompFunction, FunctionTree) overload (c1 copied/conjugated, V's c1 applied afterwards).
+ */
+void QMPotential::calc_zc_base(mrcpp::CompFunction<3> &out, mrcpp::CompFunction<3> &inp, bool dagger) {
+    int adap = this->adap_build;
+    double prec = this->apply_prec;
+    mrcpp::CompFunction<3> &V = *this;
+    mrcpp::copy_grid(out, inp);
+    if (inp.Ncomp() == V.Ncomp()) {
+        mrcpp::multiply(prec, out, 1.0, inp, V, adap, false, false, dagger);
+    } else {
+        if (not V.isreal() or V.CompD[0] == nullptr) MSG_ABORT("ZC_QMPOT=base: single-component V must be real");
+        if (inp.func_ptr->conj) dagger = not dagger;
+        bool share = out.isShared();
+        out.func_ptr->data = inp.func_ptr->data;
+        out.func_ptr->data.shared = share;
+        out.func_ptr->conj = false;
+        if (inp.getNNodes() > 0 and V.getNNodes() > 0) {
+            for (int comp = 0; comp < inp.Ncomp(); comp++) {
+                ComplexDouble c1 = inp.func_ptr->data.c1[comp];
+                out.func_ptr->data.c1[comp] = (dagger ? std::conj(c1) : c1) * V.func_ptr->data.c1[0];
+                if (inp.isreal()) {
+                    mrcpp::multiply(prec, *out.CompD[comp], 1.0, *inp.CompD[comp], *V.CompD[0], adap, false, false, dagger);
+                } else {
+                    auto *V_c = V.CompD[0]->CopyTreeToComplex();
+                    mrcpp::multiply(prec, *out.CompC[comp], ComplexDouble(1.0), *inp.CompC[comp], *V_c, adap, false, false, dagger);
+                    delete V_c;
+                }
+            }
+        }
+    }
+    if (zc_switch::nodes()) zc_nodes_line("base", out, inp);
+}
+
+/** @brief ZC_NODES=1: one line per potential application (rank-local) */
+void QMPotential::zc_nodes_line(const char *mode, mrcpp::CompFunction<3> &out, mrcpp::CompFunction<3> &inp) {
+    zc_probe::emit(std::string("ZCP|qmpot|mode=") + mode + "|rank=" + std::to_string(mrcpp::mpi::wrk_rank) + "|adap=" + std::to_string(this->adap_build) + "|prec=" + zc_probe::num(this->apply_prec) +
+                   "|ncomp=" + std::to_string(inp.Ncomp()) + "|vnodes=" + std::to_string(this->getNNodes()) + "|vlev=" + std::to_string(zc_switch::depth(*this)) +
+                   "|inp=" + std::to_string(inp.getNNodes()) + "|inplev=" + std::to_string(zc_switch::depth(inp)) + "|out=" + std::to_string(out.getNNodes()) +
+                   "|outlev=" + std::to_string(zc_switch::depth(out)));
 }
 
 } // namespace mrchem

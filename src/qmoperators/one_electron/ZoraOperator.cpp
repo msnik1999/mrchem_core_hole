@@ -29,6 +29,7 @@
 #include <MRCPP/Timer>
 
 #include "qmoperators/QMPotential.h"
+#include "qmoperators/zc_switch.h"
 #include "utils/print_utils.h"
 #include <string>
 
@@ -52,7 +53,19 @@ ZoraOperator::ZoraOperator(QMPotential &vz, double c, double proj_prec, bool inv
             k->real().map([two_cc](double val) { return (val) / (two_cc - val); });
             // k->real().map([two_cc](double val) { return 1 / (two_cc/(val) - 1); }); //test debug massive memory usage of chi
         }
-        k->real().crop(proj_prec, 1.0, false); // relative crop: an absolute crop at proj_prec wipes chi at prec 1e-4
+        int zc_raw = k->real().getNNodes();
+        int zc_raw_lev = k->real().getDepth();
+        if (zc_switch::chi_crop_abs()) {
+            k->real().crop(proj_prec); // ZC_CHI_CROP=abs: the merge-base call (absolute)
+        } else if (zc_switch::chi_crop_none()) {
+            // ZC_CHI_CROP=none: keep the full refined chi (tip at the nucleus included)
+        } else {
+            k->real().crop(proj_prec, 1.0, false); // relative crop: an absolute crop at proj_prec wipes chi at prec 1e-4
+        }
+        if (zc_switch::nodes() and mrcpp::mpi::grand_master())
+            zc_probe::emit(std::string("ZCP|chi|op=") + (inverse ? "chi_inv" : "chi") + "|crop=" + (zc_switch::chi_crop_abs() ? "abs" : zc_switch::chi_crop_none() ? "none" : "rel") + "|prec=" + zc_probe::num(proj_prec) +
+                           "|raw=" + std::to_string(zc_raw) + "|rawlev=" + std::to_string(zc_raw_lev) + "|nodes=" + std::to_string(k->real().getNNodes()) +
+                           "|lev=" + std::to_string(k->real().getDepth()) + "|norm=" + zc_probe::num(std::sqrt(k->real().getSquareNorm())));
     }
 
     RankZeroOperator &chi = (*this);

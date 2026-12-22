@@ -65,6 +65,8 @@ protected:
     QMOperatorVector apply(std::shared_ptr<QMOperator> &O) override;
 
     void calc(mrcpp::CompFunction<3> &out, mrcpp::CompFunction<3> &inp, bool dagger);
+    void calc_zc_base(mrcpp::CompFunction<3> &out, mrcpp::CompFunction<3> &inp, bool dagger);       // ZC_QMPOT=base (probe scaffold)
+    void zc_nodes_line(const char *mode, mrcpp::CompFunction<3> &out, mrcpp::CompFunction<3> &inp); // ZC_NODES=1 (probe scaffold)
 };
 
 } // namespace mrchem

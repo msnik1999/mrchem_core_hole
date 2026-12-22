@@ -32,6 +32,7 @@
 #include "driver.h"
 #include "mrchem.h"
 #include "mrenv.h"
+#include "qmoperators/zc_switch.h"
 #include "version.h"
 
 #include "chemistry/Molecule.h"
@@ -55,6 +56,7 @@ int main(int argc, char **argv) {
     const auto json_inp = mrenv::fetch_json(argc, argv);
 
     mrenv::initialize(json_inp);
+    zc_switch::announce(); // zora-convergence probe scaffold: one line per active ZC_* switch
     const auto &mol_inp = json_inp["molecule"];
     const auto &scf_inp = json_inp["scf_calculation"];
     const auto &rsp_inp = json_inp["rsp_calculations"];
