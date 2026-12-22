@@ -32,9 +32,13 @@
  * orbitals, the Fock matrix or any other state: matrices are copied, trees are only read (one conjugate
  * flag is flipped and restored around a dot product).
  *
- * MPI: fock() prints on the grand master only (the Fock matrix is the same on every rank); orbitals()
- * prints rank-local values of the orbitals a rank owns, on lines tagged with the rank, on every rank;
- * kramers() runs only with one worker. No collectives are added.
+ * Output: every line is written with one fwrite and flushed, and stays below 512 bytes (the largest pipe
+ * write macOS keeps in one piece), so lines of different MPI ranks cannot be spliced. Lists are split into
+ * lines of at most 12 values with the fields n=<total>|off=<index of the first value>. Numbers are %.17g.
+ *
+ * MPI: spectrum() and matrix() print on the grand master only (the Fock matrix is the same on every
+ * rank); orbitals() prints rank-local values of the orbitals a rank owns, on lines tagged with the rank,
+ * on every rank; kramers() runs only with one worker. No collectives are added.
  */
 
 #include <cstdio>
@@ -53,111 +57,134 @@
 namespace mrchem {
 namespace zc_probe {
 
-inline std::string list(const DoubleVector &v) {
-    std::string s;
-    char buf[40];
-    for (int i = 0; i < v.size(); i++) {
-        std::snprintf(buf, sizeof(buf), "%s%.13e", (i > 0) ? "," : "", v(i));
-        s += buf;
-    }
-    return s;
-}
-
-/** @brief Square norm of the tree of component c, without the prefactor c1; -1 if there is no tree */
-inline double tree_sqnorm(const mrcpp::CompFunction<3> &phi, int c) {
-    if (phi.isreal() and phi.CompD[c] != nullptr) return phi.CompD[c]->getSquareNorm();
-    if (phi.iscomplex() and phi.CompC[c] != nullptr) return phi.CompC[c]->getSquareNorm();
-    return -1.0;
-}
-
-/** @brief One line per owned orbital: prefactors c1 and tree square norms of both components */
-inline void orbitals(const char *set, int iter, OrbitalVector &Phi) {
-    for (int i = 0; i < Phi.size(); i++) {
-        if (not mrcpp::mpi::my_func(i)) continue;
-        mrcpp::CompFunction<3> &phi = Phi[i];
-        const auto &d = phi.func_ptr->data;
-        std::printf("ZCP|orb|set=%s|iter=%d|rank=%d|orb=%d|spin=%d|ncomp=%d|cplx=%d|conj=%d|nodes=%d", set, iter, mrcpp::mpi::wrk_rank, i, d.n1[0], d.Ncomp, d.iscomplex, d.conj, phi.getNNodes());
-        double tot = 0.0;
-        for (int c = 0; c < d.Ncomp and c < 4; c++) {
-            double n = tree_sqnorm(phi, c);
-            if (n > 0.0) tot += std::norm(d.c1[c]) * n;
-            std::printf("|c1re%d=%.17g|c1im%d=%.17g|tn%d=%.17e", c, d.c1[c].real(), c, d.c1[c].imag(), c, n);
-        }
-        std::printf("|sqnorm=%.17e\n", tot);
-    }
+/** @brief Write one probe line in a single write and flush it */
+inline void emit(const std::string &line) {
+    std::string s = line + "\n";
+    std::fwrite(s.data(), 1, s.size(), stdout);
     std::fflush(stdout);
 }
 
-/** @brief Eigenvalues of the full Fock matrix and of its spin blocks (as the code diagonalises it) */
+inline std::string num(double x) {
+    char buf[40];
+    std::snprintf(buf, sizeof(buf), "%.17g", x);
+    return buf;
+}
+
+/** @brief Lines "<head>|n=<N>|off=<k>|<key>=v,v,..." with at most 12 values each */
+inline void emit_list(const std::string &head, const char *key, const DoubleVector &v) {
+    int N = v.size();
+    for (int off = 0; off < N or off == 0; off += 12) {
+        std::string s = head + "|n=" + std::to_string(N) + "|off=" + std::to_string(off) + "|" + key + "=";
+        for (int i = off; i < N and i < off + 12; i++) s += ((i > off) ? "," : "") + num(v(i));
+        emit(s);
+    }
+}
+
+/** @brief True if component c has a tree of the kind the function claims (real or complex) */
+inline bool has_tree(const mrcpp::CompFunction<3> &phi, int c) {
+    if (phi.isreal()) return phi.CompD[c] != nullptr;
+    if (phi.iscomplex()) return phi.CompC[c] != nullptr;
+    return false;
+}
+
+/** @brief Square norm of the tree of component c, without the prefactor c1 (-1: not computed); call only if has_tree */
+inline double tree_sqnorm(const mrcpp::CompFunction<3> &phi, int c) {
+    return phi.isreal() ? phi.CompD[c]->getSquareNorm() : phi.CompC[c]->getSquareNorm();
+}
+
+/** @brief Indices of the orbitals with spin label s */
+inline std::vector<int> spin_idx(OrbitalVector &Phi, int s) {
+    std::vector<int> idx;
+    for (int i = 0; i < Phi.size(); i++)
+        if (Phi[i].func_ptr->data.n1[0] == s) idx.push_back(i);
+    return idx;
+}
+
+/** @brief Per owned orbital: one "orb" line (metadata, square norm incl. c1) and one "orbc" line per component
+ *         (prefactor c1, tree present, tree square norm without c1)
+ */
+inline void orbitals(const char *set, int iter, OrbitalVector &Phi) {
+    for (int i = 0; i < Phi.size(); i++) {
+        if (not mrcpp::mpi::my_func(Phi[i])) continue;
+        mrcpp::CompFunction<3> &phi = Phi[i];
+        const auto &d = phi.func_ptr->data;
+        std::string id = std::string("|set=") + set + "|iter=" + std::to_string(iter) + "|rank=" + std::to_string(mrcpp::mpi::wrk_rank) + "|orb=" + std::to_string(i);
+        double tot = 0.0;
+        for (int c = 0; c < d.Ncomp and c < 4; c++) {
+            bool tree = has_tree(phi, c);
+            double n = tree ? tree_sqnorm(phi, c) : 0.0;
+            if (n > 0.0) tot += std::norm(d.c1[c]) * n;
+            emit("ZCP|orbc" + id + "|c=" + std::to_string(c) + "|c1re=" + num(d.c1[c].real()) + "|c1im=" + num(d.c1[c].imag()) + "|tree=" + std::to_string(tree) + "|tn=" + num(n));
+        }
+        emit("ZCP|orb" + id + "|spin=" + std::to_string(d.n1[0]) + "|ncomp=" + std::to_string(d.Ncomp) + "|cplx=" + std::to_string(d.iscomplex) + "|conj=" + std::to_string(d.conj) +
+             "|nodes=" + std::to_string(phi.getNNodes()) + "|sqnorm=" + num(tot));
+    }
+}
+
+/** @brief Eigenvalues of the Hermitian part of a Fock matrix, and the norm of its anti-Hermitian part
+ *
+ * tag "feig": the matrix the cycle works with. tag "fcarry": the matrix the solver keeps after the
+ * rotation step. After orbital::diagonalize the two differ by construction (non-unitary Loewdin step,
+ * off-diagonal spin-label blocks not rotated); without a rotation they are the same matrix.
+ */
+inline void spectrum(const char *tag, int iter, const ComplexMatrix &F_mat) {
+    if (not mrcpp::mpi::grand_master() or F_mat.rows() == 0) return;
+    ComplexMatrix F = 0.5 * (F_mat + F_mat.adjoint());
+    Eigen::SelfAdjointEigenSolver<ComplexMatrix> es(F, Eigen::EigenvaluesOnly);
+    emit_list(std::string("ZCP|") + tag + "|iter=" + std::to_string(iter) + "|antiherm=" + num((F_mat - F_mat.adjoint()).norm()), "e", es.eigenvalues());
+}
+
+/** @brief Full matrix as printed rows (real and imaginary parts), for N <= 40 only: tag "fmat" or "fcmat" */
+inline void matrix(const char *tag, int iter, const ComplexMatrix &F_mat) {
+    if (not mrcpp::mpi::grand_master() or F_mat.rows() == 0 or F_mat.rows() > 40) return;
+    for (int i = 0; i < F_mat.rows(); i++) {
+        std::string head = std::string("ZCP|") + tag + "|iter=" + std::to_string(iter) + "|row=" + std::to_string(i);
+        emit_list(head + "|part=re", "v", F_mat.row(i).real().transpose());
+        emit_list(head + "|part=im", "v", F_mat.row(i).imag().transpose());
+    }
+}
+
+/** @brief Fock matrix of the cycle: full spectrum, diagonal, eigenvalues of the spin-label blocks of its
+ *         Hermitian part, and the Frobenius norm of the alpha-beta block
+ */
 inline void fock(int iter, OrbitalVector &Phi, const ComplexMatrix &F_mat) {
     if (not mrcpp::mpi::grand_master()) return;
     int N = F_mat.rows();
     if (N == 0 or N != Phi.size()) return;
+    std::string it = "|iter=" + std::to_string(iter);
+    spectrum("feig", iter, F_mat);
+    matrix("fmat", iter, F_mat);
     ComplexMatrix F = 0.5 * (F_mat + F_mat.adjoint());
-    Eigen::SelfAdjointEigenSolver<ComplexMatrix> es(F, Eigen::EigenvaluesOnly);
-    DoubleVector diag = F.real().diagonal();
-    std::printf("ZCP|feig|iter=%d|n=%d|antiherm=%.3e|e=%s\n", iter, N, (F_mat - F_mat.adjoint()).norm(), list(es.eigenvalues()).c_str());
-    std::printf("ZCP|fdiag|iter=%d|n=%d|d=%s\n", iter, N, list(diag).c_str());
-    std::vector<int> ia, ib;
+    emit_list("ZCP|fdiag" + it, "d", F.real().diagonal());
     for (int s : {SPIN::Paired, SPIN::Alpha, SPIN::Beta}) {
-        std::vector<int> idx;
-        for (int i = 0; i < N; i++)
-            if (Phi[i].func_ptr->data.n1[0] == s) idx.push_back(i);
-        if (s == SPIN::Alpha) ia = idx;
-        if (s == SPIN::Beta) ib = idx;
-        int n = idx.size();
-        if (n == 0) continue;
-        ComplexMatrix B(n, n);
-        for (int i = 0; i < n; i++)
-            for (int j = 0; j < n; j++) B(i, j) = F(idx[i], idx[j]);
+        std::vector<int> idx = spin_idx(Phi, s);
+        if (idx.empty()) continue;
+        ComplexMatrix B = F(idx, idx);
         Eigen::SelfAdjointEigenSolver<ComplexMatrix> bs(B, Eigen::EigenvaluesOnly);
-        std::printf("ZCP|fblock|iter=%d|spin=%c|n=%d|e=%s\n", iter, (s == SPIN::Paired) ? 'p' : ((s == SPIN::Alpha) ? 'a' : 'b'), n, list(bs.eigenvalues()).c_str());
+        emit_list("ZCP|fblock" + it + "|spin=" + ((s == SPIN::Paired) ? "p" : ((s == SPIN::Alpha) ? "a" : "b")), "e", bs.eigenvalues());
     }
-    double ab = 0.0;
-    for (int i : ia)
-        for (int j : ib) ab += std::norm(F(i, j));
-    std::printf("ZCP|fab|iter=%d|na=%d|nb=%d|frob=%.13e\n", iter, (int)ia.size(), (int)ib.size(), std::sqrt(ab));
-    std::fflush(stdout);
+    std::vector<int> ia = spin_idx(Phi, SPIN::Alpha), ib = spin_idx(Phi, SPIN::Beta);
+    double ab = (ia.empty() or ib.empty()) ? 0.0 : ComplexMatrix(F(ia, ib)).norm();
+    emit("ZCP|fab" + it + "|na=" + std::to_string(ia.size()) + "|nb=" + std::to_string(ib.size()) + "|frob=" + num(ab));
 }
 
-/** @brief Eigenvalues of the Fock matrix that the solver carries into the next cycle
- *
- * Printed after the rotation step (diagonalize/localize). A unitary rotation of the orbitals leaves the
- * eigenvalues of the Fock matrix unchanged, so this line must repeat the feig line of the same cycle.
- */
+/** @brief The Fock matrix that the solver carries into the next cycle (after diagonalize/localize) */
 inline void carried(int iter, const ComplexMatrix &F_mat) {
-    if (not mrcpp::mpi::grand_master()) return;
-    if (F_mat.rows() == 0) return;
-    ComplexMatrix F = 0.5 * (F_mat + F_mat.adjoint());
-    Eigen::SelfAdjointEigenSolver<ComplexMatrix> es(F, Eigen::EigenvaluesOnly);
-    std::printf("ZCP|fcarry|iter=%d|n=%d|antiherm=%.3e|e=%s\n", iter, (int)F_mat.rows(), (F_mat - F_mat.adjoint()).norm(), list(es.eigenvalues()).c_str());
-    std::fflush(stdout);
+    spectrum("fcarry", iter, F_mat);
+    matrix("fcmat", iter, F_mat);
 }
 
 /** @brief c1_A c1_B int t_A(r) t_B(r) dr for components ca of A and cb of B, WITHOUT complex conjugation */
 inline ComplexDouble bilinear(mrcpp::CompFunction<3> &A, int ca, mrcpp::CompFunction<3> &B, int cb) {
+    if (not has_tree(A, ca) or not has_tree(B, cb)) return 0.0;
     ComplexDouble v = 0.0;
     if (A.isreal()) {
-        if (A.CompD[ca] == nullptr) return 0.0;
-        if (B.isreal()) {
-            if (B.CompD[cb] == nullptr) return 0.0;
-            v = mrcpp::dot(*A.CompD[ca], *B.CompD[cb]);
-        } else {
-            if (B.CompC[cb] == nullptr) return 0.0;
-            v = mrcpp::dot(*A.CompD[ca], *B.CompC[cb]);
-        }
+        v = B.isreal() ? ComplexDouble(mrcpp::dot(*A.CompD[ca], *B.CompD[cb])) : mrcpp::dot(*A.CompD[ca], *B.CompC[cb]);
     } else {
-        if (A.CompC[ca] == nullptr) return 0.0;
-        if (B.isreal() and B.CompD[cb] == nullptr) return 0.0;
-        if (B.iscomplex() and B.CompC[cb] == nullptr) return 0.0;
         auto &bra = *A.CompC[ca];
         bool cj = bra.conjugate();
         bra.setConjugate(not cj); // dot conjugates the bra: flip, integrate, restore
-        if (B.isreal()) {
-            v = mrcpp::dot(bra, *B.CompD[cb]);
-        } else {
-            v = mrcpp::dot(bra, *B.CompC[cb]);
-        }
+        v = B.isreal() ? mrcpp::dot(bra, *B.CompD[cb]) : mrcpp::dot(bra, *B.CompC[cb]);
         bra.setConjugate(cj);
     }
     return A.func_ptr->data.c1[ca] * B.func_ptr->data.c1[cb] * v;
@@ -174,36 +201,20 @@ inline void kramers(int iter, OrbitalVector &Phi) {
     if (not mrcpp::mpi::grand_master()) return;
     int N = Phi.size();
     if (N == 0 or Phi[0].Ncomp() < 2) return;
-    if (mrcpp::mpi::wrk_size > 1) {
-        std::printf("ZCP|kramers|iter=%d|skipped=mpi\n", iter);
-        return;
-    }
-    for (int i = 0; i < N; i++) {
-        if (Phi[i].conj() or Phi[i].Ncomp() != 2) {
-            std::printf("ZCP|kramers|iter=%d|skipped=conj_or_ncomp|orb=%d\n", iter, i);
-            return;
-        }
-    }
+    std::string it = "|iter=" + std::to_string(iter);
+    if (mrcpp::mpi::wrk_size > 1) return emit("ZCP|kramers" + it + "|skipped=mpi");
+    for (int i = 0; i < N; i++)
+        if (Phi[i].conj() or Phi[i].Ncomp() != 2) return emit("ZCP|kramers" + it + "|skipped=conj_or_ncomp|orb=" + std::to_string(i));
     ComplexMatrix B(N, N);
     for (int a = 0; a < N; a++)
         for (int b = 0; b < N; b++) B(a, b) = std::conj(-bilinear(Phi[a], 0, Phi[b], 1) + bilinear(Phi[a], 1, Phi[b], 0));
-    std::vector<int> ia, ib;
-    for (int i = 0; i < N; i++) {
-        if (Phi[i].func_ptr->data.n1[0] == SPIN::Alpha) ia.push_back(i);
-        if (Phi[i].func_ptr->data.n1[0] == SPIN::Beta) ib.push_back(i);
-    }
     Eigen::JacobiSVD<ComplexMatrix> svd(B);
-    DoubleVector sv = svd.singularValues();
-    std::printf("ZCP|kramers|iter=%d|n=%d|diagmax=%.3e|asym=%.3e|sv=%s\n", iter, N, B.diagonal().cwiseAbs().maxCoeff(), (B + B.transpose()).norm(), list(sv).c_str());
-    if (not ia.empty() and not ib.empty()) {
-        ComplexMatrix M(ia.size(), ib.size());
-        for (int i = 0; i < ia.size(); i++)
-            for (int j = 0; j < ib.size(); j++) M(i, j) = B(ia[i], ib[j]);
-        Eigen::JacobiSVD<ComplexMatrix> svd_ab(M);
-        DoubleVector sv_ab = svd_ab.singularValues();
-        std::printf("ZCP|kramers_ab|iter=%d|na=%d|nb=%d|sv=%s\n", iter, (int)ia.size(), (int)ib.size(), list(sv_ab).c_str());
-    }
-    std::fflush(stdout);
+    emit_list("ZCP|kramers" + it + "|diagmax=" + num(B.diagonal().cwiseAbs().maxCoeff()) + "|asym=" + num((B + B.transpose()).norm()), "sv", svd.singularValues());
+    std::vector<int> ia = spin_idx(Phi, SPIN::Alpha), ib = spin_idx(Phi, SPIN::Beta);
+    if (ia.empty() or ib.empty()) return;
+    ComplexMatrix M = B(ia, ib);
+    Eigen::JacobiSVD<ComplexMatrix> svd_ab(M);
+    emit_list("ZCP|kramers_ab" + it + "|na=" + std::to_string(ia.size()) + "|nb=" + std::to_string(ib.size()), "sv", svd_ab.singularValues());
 }
 
 /** @brief All per-cycle lines for the current orbitals and Fock matrix */
