@@ -1,0 +1,51 @@
+# H-like Br34+ (one 1s electron), two-component ZORA, finite nucleus, off-centre.
+# A 1s state has no spin-orbit splitting, so the 2c energy equals the 1c energy (-633.31716 at this precision).
+
+world_prec = 1.0e-3
+world_size = 6
+world_unit = bohr
+
+MPI {
+  numerically_exact = true
+}
+
+Precisions {
+  nuclear_prec = 1.0e-6
+}
+
+Basis {
+  order = 7
+}
+
+WaveFunction {
+  method = core
+  spinor_components = 2
+  restricted = false
+  relativity = nzora
+  nuclear_model = finite_gaussian
+}
+
+Derivatives {
+  kinetic = abgv_55
+}
+
+Molecule {
+  charge = 34
+  multiplicity = 2
+$coords
+Br  -1.0049617624541118  3.0156082112364135  0.3065648250709284
+$end
+}
+
+Properties {
+  dipole_moment = false
+}
+
+SCF {
+  guess_type = core_sz
+  guess_prec = 1.0e-3
+  kain = 5
+  max_iter = 15
+  orbital_thrs = 1.0e-5
+  energy_thrs = 1.0e-7
+}

@@ -15,6 +15,7 @@ endif()
 
 add_executable(mrchem-tests unit_tests.cpp)
 
+add_subdirectory(br34_zora_2c_scf)
 add_subdirectory(qmfunctions)
 add_subdirectory(qmoperators)
 add_subdirectory(solventeffect)

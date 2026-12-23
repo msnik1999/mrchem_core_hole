@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+
+import sys
+from pathlib import Path
+
+sys.path.append(str(Path(__file__).resolve().parents[1]))
+
+from tester import *  # isort:skip
+
+options = script_cli()
+
+SCF_CONVERGED = ("output", "scf_calculation", "success")
+
+filters = {
+    SCF_CONVERGED: abs_tolerance(1.0e-10),
+    E_KIN:         rel_tolerance(1.0e-8),
+    E_EN:          rel_tolerance(1.0e-8),
+    E_EL:          rel_tolerance(1.0e-8),
+}
+
+ierr = run(options, input_file="br", filters=filters)
+
+sys.exit(ierr)

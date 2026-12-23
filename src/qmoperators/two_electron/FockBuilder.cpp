@@ -367,9 +367,10 @@ OrbitalVector FockBuilder::buildHelmholtzArgument(double prec, OrbitalVector Phi
             Ncomponents = std::max(Ncomponents, Phi[i].Ncomp());
         }
         Ncomponents = mrcpp::mpi::allreduce_max(Ncomponents, mrcpp::mpi::comm_wrk);
-        //note: the new formulation is practical for either NR or 2C, but 1C requires a different correction than 2C which is not implemented yet
-        if (Ncomponents==1) out = buildHelmholtzArgumentZORA(Phi, Psi, F_mat.real().diagonal(), prec); 
-        if (Ncomponents>1) out = buildHelmholtzArgumentCompact(Phi, Psi, prec);
+        // 1c and 2c both use the kappa^-1 form (first derivatives of chi only). The compact form
+        // (buildHelmholtzArgumentCompact) applies (sigma.p) chi (sigma.p) in strong form; its discrete
+        // map amplifies small near-nucleus errors, so 2c SCF drifted instead of converging.
+        out = buildHelmholtzArgumentZORA(Phi, Psi, F_mat.real().diagonal(), prec);
     } else if (isAZora()){
         out = buildHelmholtzArgumentZORA(Phi, Psi, F_mat.real().diagonal(), prec);
     } else {
@@ -446,6 +447,8 @@ OrbitalVector FockBuilder::buildHelmholtzArgumentZORA(OrbitalVector &Phi, Orbita
         if (!mrcpp::mpi::my_func(i)) continue;
         Ncomponents = std::max(Ncomponents, Phi[i].Ncomp());
     }
+    // same value on every rank, also on a worker that owns no orbital
+    Ncomponents = mrcpp::mpi::allreduce_max(Ncomponents, mrcpp::mpi::comm_wrk);
     if ((Ncomponents == 2) and isZora()) {
 
         //Manually implementing the cross product appearing in the spin-orbit term
@@ -457,22 +460,17 @@ OrbitalVector FockBuilder::buildHelmholtzArgumentZORA(OrbitalVector &Phi, Orbita
         operSOY.setup(prec);
         RankZeroOperator operSOZ = 0.5 * p(chi)[0]*p[1] - 0.5 * p(chi)[1]*p[0];
         operSOZ.setup(prec);
-        //Applying the curls to temporary copies of the orbitals 
-        //NOTE! Extremely inefficient!
-        OrbitalVector orbTempX = operSOX(Phi);
-        OrbitalVector orbTempY = operSOY(Phi);
-        OrbitalVector orbTempZ = operSOZ(Phi);
-        //adding the contributions together. Note that the coefficient is purely imaginary.
+        // termSO_i = i sum_d sigma_d (operSO_d phi_i), one owned orbital and one direction at a time
+        // (three full OrbitalVector temporaries need several GB for a few spinors)
+        ComplexDouble cmplx_i = {0.0, 1.0};
+        RankZeroOperator *operSO[3] = {&operSOX, &operSOY, &operSOZ};
         for (int i = 0; i < Phi.size(); i++) {
-            mrcpp::apply_gamma(orbTempX[i], 1);
-            mrcpp::apply_gamma(orbTempY[i], 2);
-            mrcpp::apply_gamma(orbTempZ[i], 3);
-
-            ComplexDouble cmplx_i = {0.0, 1.0}; 
-            termSO[i].add(cmplx_i, orbTempX[i]);
-            termSO[i].add(cmplx_i, orbTempY[i]);
-            termSO[i].add(cmplx_i, orbTempZ[i]);
-
+            if (not mrcpp::mpi::my_func(i)) continue;
+            for (int d = 0; d < 3; d++) {
+                Orbital tmp = (*operSO[d])(Phi[i]);
+                mrcpp::apply_gamma(tmp, d + 1);
+                termSO[i].add(cmplx_i, tmp);
+            }
             termSO[i].crop(prec);
         }
         operSOX.clear();
