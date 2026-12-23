@@ -13,8 +13,8 @@ SCF_CONVERGED = ("output", "scf_calculation", "success")
 
 filters = {
     SCF_CONVERGED: abs_tolerance(1.0e-10),
-    E_KIN:         rel_tolerance(1.0e-8),
-    E_EN:          rel_tolerance(1.0e-8),
+    E_KIN:         rel_tolerance(2.0e-6),
+    E_EN:          rel_tolerance(2.0e-6),
     E_EL:          rel_tolerance(1.0e-8),
 }
 

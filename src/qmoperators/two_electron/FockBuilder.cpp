@@ -360,18 +360,7 @@ OrbitalVector FockBuilder::buildHelmholtzArgument(double prec, OrbitalVector Phi
     mrcpp::print::time(2, "Rotating orbitals", t_rot);
 
     OrbitalVector out;
-    if (isZora()) { //currently no support for AZORA in the new argument formulation
-        int Ncomponents = 1;
-        for (int i = 0; i < Phi.size(); i++) {
-            if (!mrcpp::mpi::my_func(i)) continue;
-            Ncomponents = std::max(Ncomponents, Phi[i].Ncomp());
-        }
-        Ncomponents = mrcpp::mpi::allreduce_max(Ncomponents, mrcpp::mpi::comm_wrk);
-        // 1c and 2c both use the kappa^-1 form (first derivatives of chi only). The compact form
-        // (buildHelmholtzArgumentCompact) applies (sigma.p) chi (sigma.p) in strong form; its discrete
-        // map amplifies small near-nucleus errors, so 2c SCF drifted instead of converging.
-        out = buildHelmholtzArgumentZORA(Phi, Psi, F_mat.real().diagonal(), prec);
-    } else if (isAZora()){
+    if (isZora() || isAZora()) {
         out = buildHelmholtzArgumentZORA(Phi, Psi, F_mat.real().diagonal(), prec);
     } else {
         out = buildHelmholtzArgumentNREL(Phi, Psi);
@@ -454,14 +443,14 @@ OrbitalVector FockBuilder::buildHelmholtzArgumentZORA(OrbitalVector &Phi, Orbita
         //Manually implementing the cross product appearing in the spin-orbit term
         //NOTE! The multiplication by the Pauli matrices will need to be handled later,
         //      during the application of the cross-product to the orbitals.
-        RankZeroOperator operSOX = 0.5 * p(chi)[1]*p[2] - 0.5 * p(chi)[2]*p[1];
+        RankOneOperator<3> dchi = p(chi); // evaluated here, shared by the three operators
+        RankZeroOperator operSOX = 0.5 * dchi[1] * p[2] - 0.5 * dchi[2] * p[1];
         operSOX.setup(prec);
-        RankZeroOperator operSOY = 0.5 * p(chi)[2]*p[0] - 0.5 * p(chi)[0]*p[2];
+        RankZeroOperator operSOY = 0.5 * dchi[2] * p[0] - 0.5 * dchi[0] * p[2];
         operSOY.setup(prec);
-        RankZeroOperator operSOZ = 0.5 * p(chi)[0]*p[1] - 0.5 * p(chi)[1]*p[0];
+        RankZeroOperator operSOZ = 0.5 * dchi[0] * p[1] - 0.5 * dchi[1] * p[0];
         operSOZ.setup(prec);
         // termSO_i = i sum_d sigma_d (operSO_d phi_i), one owned orbital and one direction at a time
-        // (three full OrbitalVector temporaries need several GB for a few spinors)
         ComplexDouble cmplx_i = {0.0, 1.0};
         RankZeroOperator *operSO[3] = {&operSOX, &operSOY, &operSOZ};
         for (int i = 0; i < Phi.size(); i++) {
@@ -536,6 +525,7 @@ OrbitalVector FockBuilder::buildHelmholtzArgumentNREL(OrbitalVector &Phi, Orbita
 }
 
 // Alternative ZORA propagator argument, more compact but has 2 subsequent derivatives
+// NOTE! Not used: with it the 2c SCF drifts instead of converging (errors close to the nuclei are amplified)
 OrbitalVector FockBuilder::buildHelmholtzArgumentCompact(OrbitalVector &Phi, OrbitalVector &Psi, double prec) {
     // Get necessary operators
     double c = getLightSpeed();

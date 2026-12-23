@@ -15,7 +15,6 @@ endif()
 
 add_executable(mrchem-tests unit_tests.cpp)
 
-add_subdirectory(br34_zora_2c_scf)
 add_subdirectory(qmfunctions)
 add_subdirectory(qmoperators)
 add_subdirectory(solventeffect)
@@ -29,6 +28,7 @@ target_link_libraries(mrchem-tests
 # Integration tests
 add_subdirectory(2h2o_far_energy_pbe)
 # add_subdirectory(beh2_snqm_geomopt)
+add_subdirectory(br34_zora_2c_scf)
 add_subdirectory(cavity_input_parser)
 add_subdirectory(cube_parser)
 add_subdirectory(h_linear_poisson_boltzmann)

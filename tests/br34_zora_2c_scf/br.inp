@@ -43,7 +43,6 @@ Properties {
 
 SCF {
   guess_type = core_sz
-  guess_prec = 1.0e-3
   kain = 5
   max_iter = 15
   orbital_thrs = 1.0e-5
