@@ -292,11 +292,9 @@ TEST_CASE("QMFunction", "[qmfunction]") {
             REQUIRE(func_2.integrate().imag() == Catch::Approx(0.0));
         }
     }
-#endif
 
-#ifdef MRCHEM_HAS_MPI
     // recv_function into a placeholder without trees (as orbital::adjoin does when it moves an orbital to a new owner)
-    // must keep every received component; before the fix, receiving component 1 re-allocated and emptied component 0
+    // must keep every received component
     SECTION("send and receive a two-component function") {
         if (mrcpp::mpi::wrk_size >= 2) {
             mrcpp::CompFunction<3> phi(SPIN::Alpha, 2); // placeholder: metadata only, no trees

@@ -598,9 +598,8 @@ ComplexMatrix orbital::diagonalize(double prec, OrbitalVector &Phi, ComplexMatri
     if (na > 0) math_utils::diagonalize_block(F, U, np, na);
     if (nb > 0) math_utils::diagonalize_block(F, U, np + na, nb);
     if (na > 0 and nb > 0 and get_n_components(Phi) > 1) {
-        ComplexMatrix F_ab = U.block(np, np, na, na).adjoint() * F.block(np, np + na, na, nb) * U.block(np + na, np + na, nb, nb);
-        F.block(np, np + na, na, nb) = F_ab;
-        F.block(np + na, np, nb, na) = F_ab.adjoint();
+        F.block(np, np + na, na, nb) = U.block(np, np, na, na).adjoint() * F.block(np, np + na, na, nb) * U.block(np + na, np + na, nb, nb);
+        F.block(np + na, np, nb, na) = F.block(np, np + na, na, nb).adjoint();
     }
     U = S_m12 * U;
     mrcpp::print::time(2, "Diagonalizing matrix", diag_t);
