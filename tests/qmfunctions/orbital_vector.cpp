@@ -25,6 +25,8 @@
 
 #include "catch2/catch_all.hpp"
 
+#include <Eigen/Eigenvalues>
+
 #include "mrchem.h"
 #include "qmfunctions/Orbital.h"
 #include "qmfunctions/orbital_utils.h"
@@ -272,7 +274,10 @@ TEST_CASE("OrbitalVector", "[orbital_vector]") {
                 mrcpp::project(Chi[i], upper[i], prec);
                 Chi[i].alloc_comp(1);
                 mrcpp::project<3, double>(prec, *Chi[i].CompD[1], lower[i]);
+                if (Chi[i].spin() == SPIN::Beta) Chi[i].func_ptr->data.c1[1] = -1.0; // as in the initial guesses
             }
+            OrbitalVector Chi_0 = orbital::deep_copy(Chi);
+            ComplexMatrix S_0 = calc_overlap_matrix(Chi_0);
 
             ComplexMatrix F_0(4, 4);
             for (int i = 0; i < 4; i++) {
@@ -285,6 +290,18 @@ TEST_CASE("OrbitalVector", "[orbital_vector]") {
             ComplexMatrix F_ref = U.adjoint() * F_0 * U;
             REQUIRE(F_ref.block(0, 2, 2, 2).norm() > 1.0e-2);
             REQUIRE((F - F_ref).norm() < 1.0e-10 * F_ref.norm());
+
+            // the orbitals must be rotated by the returned U
+            ComplexMatrix S_0U = S_0 * U;
+            REQUIRE((calc_overlap_matrix(Chi_0, Chi) - S_0U).norm() < 1.0e-10 * S_0U.norm());
+
+            // orbital energies: eigenvalues of the full matrix, dealt out in pairs to alpha and beta
+            Eigen::GeneralizedSelfAdjointEigenSolver<ComplexMatrix> es(F_0, S_0);
+            DoubleVector eps = calc_eigenvalues(Chi, F);
+            REQUIRE(eps(0) == Catch::Approx(es.eigenvalues()(0)));
+            REQUIRE(eps(2) == Catch::Approx(es.eigenvalues()(1)));
+            REQUIRE(eps(1) == Catch::Approx(es.eigenvalues()(2)));
+            REQUIRE(eps(3) == Catch::Approx(es.eigenvalues()(3)));
         }
 
         SECTION("Gram-Schmidt orthonormalize") {

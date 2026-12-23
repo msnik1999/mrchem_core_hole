@@ -1017,6 +1017,12 @@ void orbital::print(const OrbitalVector &Phi) {
     mrcpp::print::separator(0, '=', 2);
 }
 
+/** @brief Orbital energies: eigenvalues of the Fock matrix
+ *
+ * One component: the paired, alpha and beta blocks are diagonalized separately.
+ * Two components: alpha and beta orbitals are coupled and diagonalized together. The energies
+ * are given in turn to the alpha and beta entries, so that a Kramers pair shares one row index.
+ */
 DoubleVector orbital::calc_eigenvalues(const OrbitalVector &Phi, const ComplexMatrix &F_mat) {
     if (F_mat.cols() != Phi.size()) MSG_ABORT("Invalid Fock matrix");
     if (not orbital::orbital_vector_is_sane(Phi)) MSG_ABORT("Insane orbital vector");
@@ -1031,6 +1037,18 @@ DoubleVector orbital::calc_eigenvalues(const OrbitalVector &Phi, const ComplexMa
         es.compute(F_mat.block(0, 0, np, np));
         epsilon.segment(0, np) = es.eigenvalues();
         mrcpp::print::time(1, "Diagonalize Fock matrix", timer);
+    }
+    if (na > 0 and nb > 0 and get_n_components(Phi) > 1) {
+        Timer timer;
+        Eigen::SelfAdjointEigenSolver<ComplexMatrix> es(na + nb);
+        es.compute(F_mat.block(np, np, na + nb, na + nb));
+        int ia = 0, ib = 0;
+        for (int i = 0; i < na + nb; i++) {
+            bool to_alpha = (ia < na) and (ia <= ib or ib == nb);
+            epsilon(to_alpha ? np + ia++ : np + na + ib++) = es.eigenvalues()(i);
+        }
+        mrcpp::print::time(1, "Diagonalize Fock matrix", timer);
+        return epsilon;
     }
     if (na > 0) {
         Timer timer;
