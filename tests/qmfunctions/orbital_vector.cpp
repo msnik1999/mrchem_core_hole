@@ -302,6 +302,7 @@ TEST_CASE("OrbitalVector", "[orbital_vector]") {
             REQUIRE(eps(2) == Catch::Approx(es.eigenvalues()(1)));
             REQUIRE(eps(1) == Catch::Approx(es.eigenvalues()(2)));
             REQUIRE(eps(3) == Catch::Approx(es.eigenvalues()(3)));
+            REQUIRE(eps.sum() == Catch::Approx(F.trace().real()));
         }
 
         SECTION("Gram-Schmidt orthonormalize") {

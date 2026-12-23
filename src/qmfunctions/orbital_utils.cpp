@@ -1021,7 +1021,10 @@ void orbital::print(const OrbitalVector &Phi) {
  *
  * One component: the paired, alpha and beta blocks are diagonalized separately.
  * Two components: alpha and beta orbitals are coupled and diagonalized together. The energies
- * are given in turn to the alpha and beta entries, so that a Kramers pair shares one row index.
+ * are given in turn to the alpha and beta entries; they do not belong to single orbitals in Phi.
+ * Not for Kramers-restricted orbitals (all paired): there the coupling to the partners is missing.
+ *
+ * MPI: collective, must be called by all workers.
  */
 DoubleVector orbital::calc_eigenvalues(const OrbitalVector &Phi, const ComplexMatrix &F_mat) {
     if (F_mat.cols() != Phi.size()) MSG_ABORT("Invalid Fock matrix");
