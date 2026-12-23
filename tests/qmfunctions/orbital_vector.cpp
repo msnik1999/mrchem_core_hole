@@ -25,6 +25,8 @@
 
 #include "catch2/catch_all.hpp"
 
+#include <Eigen/Eigenvalues>
+
 #include "mrchem.h"
 #include "qmfunctions/Orbital.h"
 #include "qmfunctions/orbital_utils.h"
@@ -258,6 +260,49 @@ TEST_CASE("OrbitalVector", "[orbital_vector]") {
                     if (i != j) REQUIRE(std::abs(S(i, j)) < thrs);
                 }
             }
+        }
+
+        SECTION("diagonalize a 2-component Fock matrix") {
+            OrbitalVector Chi;
+            for (int spin : {SPIN::Alpha, SPIN::Alpha, SPIN::Beta, SPIN::Beta}) Chi.push_back(Orbital(spin));
+            Chi.distribute();
+            // linearly independent spinors with overlap between the alpha and the beta orbitals
+            const std::function<double(const mrcpp::Coord<3> &r)> upper[4] = {f1, f2, f3, f4};
+            const std::function<double(const mrcpp::Coord<3> &r)> lower[4] = {f2, f4, f1, f5};
+            for (int i = 0; i < 4; i++) {
+                if (not mrcpp::mpi::my_func(Chi[i])) continue;
+                mrcpp::project(Chi[i], upper[i], prec);
+                Chi[i].alloc_comp(1);
+                mrcpp::project<3, double>(prec, *Chi[i].CompD[1], lower[i]);
+                if (Chi[i].spin() == SPIN::Beta) Chi[i].func_ptr->data.c1[1] = -1.0; // as in the initial guesses
+            }
+            OrbitalVector Chi_0 = orbital::deep_copy(Chi);
+            ComplexMatrix S_0 = calc_overlap_matrix(Chi_0);
+
+            ComplexMatrix F_0(4, 4);
+            for (int i = 0; i < 4; i++) {
+                for (int j = 0; j < 4; j++) F_0(i, j) = ComplexDouble(1.0 / (1.0 + i + j), 0.1 * (i - j));
+            }
+            ComplexMatrix F = F_0;
+            ComplexMatrix U = diagonalize(-1.0, Chi, F);
+
+            // F must be the Fock matrix of the rotated orbitals, including its alpha-beta block
+            ComplexMatrix F_ref = U.adjoint() * F_0 * U;
+            REQUIRE(F_ref.block(0, 2, 2, 2).norm() > 1.0e-2);
+            REQUIRE((F - F_ref).norm() < 1.0e-10 * F_ref.norm());
+
+            // the orbitals must be rotated by the returned U
+            ComplexMatrix S_0U = S_0 * U;
+            REQUIRE((calc_overlap_matrix(Chi_0, Chi) - S_0U).norm() < 1.0e-10 * S_0U.norm());
+
+            // orbital energies: eigenvalues of the full matrix, dealt out in pairs to alpha and beta
+            Eigen::GeneralizedSelfAdjointEigenSolver<ComplexMatrix> es(F_0, S_0);
+            DoubleVector eps = calc_eigenvalues(Chi, F);
+            REQUIRE(eps(0) == Catch::Approx(es.eigenvalues()(0)));
+            REQUIRE(eps(2) == Catch::Approx(es.eigenvalues()(1)));
+            REQUIRE(eps(1) == Catch::Approx(es.eigenvalues()(2)));
+            REQUIRE(eps(3) == Catch::Approx(es.eigenvalues()(3)));
+            REQUIRE(eps.sum() == Catch::Approx(F.trace().real()));
         }
 
         SECTION("Gram-Schmidt orthonormalize") {

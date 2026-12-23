@@ -562,6 +562,14 @@ ComplexMatrix orbital::calc_localization_matrix(double prec, OrbitalVector &Phi)
     return U;
 }
 
+/** @brief Number of components of the orbitals, the same on every rank (foreign orbitals carry no components) */
+static int get_n_components(const OrbitalVector &Phi) {
+    int nComp = 0;
+    for (const auto &phi : Phi)
+        if (mrcpp::mpi::my_func(phi)) nComp = std::max(nComp, phi.Ncomp());
+    return mrcpp::mpi::allreduce_max(nComp, mrcpp::mpi::comm_wrk);
+}
+
 /** @brief Perform the orbital rotation that diagonalizes the Fock matrix
  *
  * @param Phi: orbitals to rotate
@@ -569,6 +577,8 @@ ComplexMatrix orbital::calc_localization_matrix(double prec, OrbitalVector &Phi)
  *
  * The resulting transformation includes the orthonormalization of the orbitals.
  * Orbitals are rotated in place and Fock matrix is diagonalized in place.
+ * The paired, alpha and beta blocks are diagonalized separately. For 2-component
+ * orbitals the block between alpha and beta is not zero, and is transformed along.
  * The transformation matrix is returned.
  */
 ComplexMatrix orbital::diagonalize(double prec, OrbitalVector &Phi, ComplexMatrix &F) {
@@ -587,6 +597,10 @@ ComplexMatrix orbital::diagonalize(double prec, OrbitalVector &Phi, ComplexMatri
     if (np > 0) math_utils::diagonalize_block(F, U, 0, np);
     if (na > 0) math_utils::diagonalize_block(F, U, np, na);
     if (nb > 0) math_utils::diagonalize_block(F, U, np + na, nb);
+    if (na > 0 and nb > 0 and get_n_components(Phi) > 1) {
+        F.block(np, np + na, na, nb) = U.block(np, np, na, na).adjoint() * F.block(np, np + na, na, nb) * U.block(np + na, np + na, nb, nb);
+        F.block(np + na, np, nb, na) = F.block(np, np + na, na, nb).adjoint();
+    }
     U = S_m12 * U;
     mrcpp::print::time(2, "Diagonalizing matrix", diag_t);
 
@@ -658,11 +672,8 @@ static Orbital kramers_partner(const Orbital &phi) {
 
 /** @brief True if Phi is a Kramers-restricted set of 2-component spinors (all paired) */
 bool orbital::is_kramers_restricted(const OrbitalVector &Phi) {
-    // Must give the same answer on every rank (it selects collective code paths): foreign spinors carry no components
-    int nComp = 0;
-    for (const auto &phi : Phi)
-        if (mrcpp::mpi::my_func(phi)) nComp = std::max(nComp, phi.Ncomp());
-    nComp = mrcpp::mpi::allreduce_max(nComp, mrcpp::mpi::comm_wrk);
+    // Must give the same answer on every rank (it selects collective code paths)
+    int nComp = get_n_components(Phi);
     return not Phi.empty() and nComp == 2 and orbital::size_paired(Phi) == Phi.size();
 }
 
@@ -1006,6 +1017,15 @@ void orbital::print(const OrbitalVector &Phi) {
     mrcpp::print::separator(0, '=', 2);
 }
 
+/** @brief Orbital energies: eigenvalues of the Fock matrix
+ *
+ * One component: the paired, alpha and beta blocks are diagonalized separately.
+ * Two components: alpha and beta orbitals are coupled and diagonalized together. The energies
+ * are given in turn to the alpha and beta entries; they do not belong to single orbitals in Phi.
+ * Not for Kramers-restricted orbitals (all paired): there the coupling to the partners is missing.
+ *
+ * MPI: collective, must be called by all workers.
+ */
 DoubleVector orbital::calc_eigenvalues(const OrbitalVector &Phi, const ComplexMatrix &F_mat) {
     if (F_mat.cols() != Phi.size()) MSG_ABORT("Invalid Fock matrix");
     if (not orbital::orbital_vector_is_sane(Phi)) MSG_ABORT("Insane orbital vector");
@@ -1020,6 +1040,18 @@ DoubleVector orbital::calc_eigenvalues(const OrbitalVector &Phi, const ComplexMa
         es.compute(F_mat.block(0, 0, np, np));
         epsilon.segment(0, np) = es.eigenvalues();
         mrcpp::print::time(1, "Diagonalize Fock matrix", timer);
+    }
+    if (na > 0 and nb > 0 and get_n_components(Phi) > 1) {
+        Timer timer;
+        Eigen::SelfAdjointEigenSolver<ComplexMatrix> es(na + nb);
+        es.compute(F_mat.block(np, np, na + nb, na + nb));
+        int ia = 0, ib = 0;
+        for (int i = 0; i < na + nb; i++) {
+            bool to_alpha = (ia < na) and (ia <= ib or ib == nb);
+            epsilon(to_alpha ? np + ia++ : np + na + ib++) = es.eigenvalues()(i);
+        }
+        mrcpp::print::time(1, "Diagonalize Fock matrix", timer);
+        return epsilon;
     }
     if (na > 0) {
         Timer timer;
