@@ -479,23 +479,18 @@ OrbitalVector FockBuilder::buildHelmholtzArgumentZORA(OrbitalVector &Phi, Orbita
         operSOY.setup(prec);
         RankZeroOperator operSOZ = 0.5 * p(chi)[0]*p[1] - 0.5 * p(chi)[1]*p[0];
         operSOZ.setup(prec);
-        //Applying the curls to temporary copies of the orbitals 
-        //NOTE! Extremely inefficient!
-        OrbitalVector orbTempX = operSOX(Phi);
-        OrbitalVector orbTempY = operSOY(Phi);
-        OrbitalVector orbTempZ = operSOZ(Phi);
-        //adding the contributions together. Note that the coefficient is purely imaginary.
+        // probe R-b (ZC_2C_FORM=kinv is the only way to reach this block for ZORA): one orbital and one direction at
+        // a time, termSO_i = i sum_d sigma_d (operSO_d phi_i); the former three full OrbitalVector temporaries ran out
+        // of memory (5 spinors at 1e-3: > 6 GB in cycle 1)
+        ComplexDouble cmplx_i = {0.0, 1.0};
+        RankZeroOperator *operSO[3] = {&operSOX, &operSOY, &operSOZ};
         for (int i = 0; i < Phi.size(); i++) {
-            if (not mrcpp::mpi::my_func(i)) continue; // probe R-b: this block runs for 2c ZORA only under ZC_2C_FORM=kinv
-            mrcpp::apply_gamma(orbTempX[i], 1);
-            mrcpp::apply_gamma(orbTempY[i], 2);
-            mrcpp::apply_gamma(orbTempZ[i], 3);
-
-            ComplexDouble cmplx_i = {0.0, 1.0}; 
-            termSO[i].add(cmplx_i, orbTempX[i]);
-            termSO[i].add(cmplx_i, orbTempY[i]);
-            termSO[i].add(cmplx_i, orbTempZ[i]);
-
+            if (not mrcpp::mpi::my_func(i)) continue;
+            for (int d = 0; d < 3; d++) {
+                Orbital tmp = (*operSO[d])(Phi[i]);
+                mrcpp::apply_gamma(tmp, d + 1);
+                termSO[i].add(cmplx_i, tmp);
+            }
             termSO[i].crop(prec);
         }
         operSOX.clear();
