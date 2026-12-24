@@ -305,6 +305,37 @@ TEST_CASE("OrbitalVector", "[orbital_vector]") {
             REQUIRE(eps.sum() == Catch::Approx(F.trace().real()));
         }
 
+        SECTION("orbital energies of a Kramers-restricted set") {
+            OrbitalVector Chi;
+            for (int i = 0; i < 2; i++) Chi.push_back(Orbital(SPIN::Paired));
+            Chi.distribute();
+            for (int i = 0; i < 2; i++) {
+                if (not mrcpp::mpi::my_func(Chi[i])) continue;
+                mrcpp::project(Chi[i], f1, prec);
+                Chi[i].alloc_comp(1);
+                mrcpp::project<3, double>(prec, *Chi[i].CompD[1], f2);
+            }
+
+            // F = <phi_i|F|phi_j> is Hermitian, G = <K phi_i|F|phi_j> antisymmetric
+            const ComplexDouble f = {0.3, 0.4};
+            const ComplexDouble g = {-0.5, 1.2};
+            ComplexMatrix F(2, 2), G(2, 2);
+            F << -3.0, f, std::conj(f), -1.0;
+            G << 0.0, g, -g, 0.0;
+
+            // two pairs of energies: mean +- sqrt((difference/2)^2 + |f|^2 + |g|^2)
+            const double split = std::sqrt(1.0 + std::norm(f) + std::norm(g));
+            DoubleVector eps = calc_eigenvalues(Chi, F, G);
+            REQUIRE(eps(0) == Catch::Approx(-2.0 - split));
+            REQUIRE(eps(1) == Catch::Approx(-2.0 + split));
+
+            // a rotation of the orbitals does not change the energies; the partners rotate with conj(U)
+            ComplexMatrix U(2, 2);
+            U << ComplexDouble(0.6, 0.0), ComplexDouble(0.0, 0.8), ComplexDouble(0.0, 0.8), ComplexDouble(0.6, 0.0);
+            ComplexMatrix F_rot = U.adjoint() * F * U;
+            ComplexMatrix G_rot = U.transpose() * G * U;
+            REQUIRE((calc_eigenvalues(Chi, F_rot, G_rot) - eps).norm() < 1.0e-12);
+        }
         SECTION("Gram-Schmidt orthonormalize") {
             orthogonalize(prec, Phi);
             normalize(Phi);

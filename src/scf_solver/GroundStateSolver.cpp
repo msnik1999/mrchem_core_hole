@@ -402,6 +402,9 @@ json GroundStateSolver::optimize(Molecule &mol, FockBuilder &F) {
         json_out["cycles"].push_back(json_cycle);
         if (converged) break;
     }
+    ComplexMatrix G_mat;
+    const bool has_cycles = not json_out["cycles"].empty(); // F is set up only after a cycle
+    if (has_cycles) G_mat = F.calcKramersCoupling(Phi_n);
     F.clear();
     mrcpp::mpi::barrier(mrcpp::mpi::comm_wrk);
 
@@ -412,7 +415,7 @@ json GroundStateSolver::optimize(Molecule &mol, FockBuilder &F) {
     mrcpp::print::header(1, "Computing orbital energies");
     OrbitalEnergies &eps = mol.getOrbitalEnergies();
     eps.getOccupation() = orbital::get_occupations(Phi_n);
-    eps.getEpsilon() = orbital::calc_eigenvalues(Phi_n, F_mat);
+    if (has_cycles) eps.getEpsilon() = orbital::calc_eigenvalues(Phi_n, F_mat, G_mat); // else keep those of the guess
     eps.getSpin() = orbital::get_spins(Phi_n);
     mrcpp::print::footer(1, t_eps, 2);
 

@@ -607,17 +607,20 @@ bool driver::scf::guess_energy(const json &json_guess, Molecule &mol, FockBuilde
     F.setup(prec);
     F_mat = F(Phi, Phi);
     mol.getSCFEnergy() = F.trace(Phi, nucs);
+    ComplexMatrix G_mat = F.calcKramersCoupling(Phi);
     F.clear();
 
-
-    if (not localize && rotate) orbital::diagonalize(prec, Phi, F_mat);
+    if (not localize && rotate) {
+        ComplexMatrix U = orbital::diagonalize(prec, Phi, F_mat);
+        if (G_mat.size() > 0) G_mat = U.transpose() * G_mat * U; // K phi rotates with conj(U)
+    }
     if (plevel == 1) mrcpp::print::footer(1, t_scf, 2);
 
     Timer t_eps;
     mrcpp::print::header(1, "Computing orbital energies");
     OrbitalEnergies &eps = mol.getOrbitalEnergies();
     eps.getOccupation() = orbital::get_occupations(Phi);
-    eps.getEpsilon() = orbital::calc_eigenvalues(Phi, F_mat);
+    eps.getEpsilon() = orbital::calc_eigenvalues(Phi, F_mat, G_mat);
     eps.getSpin() = orbital::get_spins(Phi);
     mrcpp::print::footer(1, t_eps, 2);
     mol.printEnergies("initial");

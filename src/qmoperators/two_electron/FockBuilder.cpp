@@ -322,6 +322,16 @@ ComplexMatrix FockBuilder::operator()(OrbitalVector &bra, OrbitalVector &ket) {
     return T_mat + V_mat;
 }
 
+/** @brief Coupling to the Kramers partners G_ij = <K phi_i|F|phi_j>, empty if Phi is not Kramers-restricted
+ *
+ * The operator must be set up. MPI: collective, must be called by all workers.
+ */
+ComplexMatrix FockBuilder::calcKramersCoupling(OrbitalVector &Phi) {
+    if (not orbital::is_kramers_restricted(Phi)) return ComplexMatrix();
+    OrbitalVector KPhi = orbital::kramers_partners(Phi);
+    return (*this)(KPhi, Phi);
+}
+
 //Deprecated / dead code, should be removed
 ComplexMatrix FockBuilder::kineticMatrix(OrbitalVector &bra, OrbitalVector &ket) {
     if (isZora() || isAZora()) {
