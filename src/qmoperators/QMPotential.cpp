@@ -133,18 +133,32 @@ void QMPotential::calc(mrcpp::CompFunction<3> &out, mrcpp::CompFunction<3> &inp,
     if (out.isShared()) MSG_ABORT("Cannot share this function");
     if (inp.conjugate()) MSG_ERROR("Not implemented");
 
-    mrcpp::CompFunction<3> V = this->paramCopy(true); 
-    mrcpp::deep_copy(V, *this); 
-    double coef = 1.0;
+    // The product refines at most adap_build levels beyond the grid of the input
+    mrcpp::CompFunction<3> &V = *this;
     mrcpp::copy_grid(out, inp);
-    if (inp.Ncomp() == V.Ncomp()){ 
-        mrcpp::multiply(out, inp, V, prec, false, false, dagger); 
-    } else { 
-        //single component potential 
-        mrcpp::multiply(out, inp, *V.CompD[0], prec, false, false, dagger);
-        //since we treat V as a functionTree we need to apply its prefactor c1 manually.
-        for (int comp = 0; comp < out.Ncomp(); comp++) out.func_ptr->data.c1[comp] *= V.func_ptr->data.c1[0];
-    } 
+    if (inp.Ncomp() == V.Ncomp()) {
+        mrcpp::multiply(prec, out, 1.0, inp, V, adap, false, false, dagger);
+        return;
+    }
+
+    // spinor times single-component potential: multiply each component with the same (real) V
+    if (not V.isreal() or V.CompD[0] == nullptr) MSG_ABORT("Single-component potential must be real");
+    if (inp.func_ptr->conj) dagger = not dagger;
+    out.func_ptr->data = inp.func_ptr->data;
+    out.func_ptr->data.shared = false;
+    out.func_ptr->conj = false;
+    if (inp.getNNodes() == 0 or V.getNNodes() == 0) return;
+    auto *V_cplx = inp.isreal() ? nullptr : V.CompD[0]->CopyTreeToComplex();
+    for (int comp = 0; comp < inp.Ncomp(); comp++) {
+        ComplexDouble c1 = inp.func_ptr->data.c1[comp];
+        out.func_ptr->data.c1[comp] = (dagger ? std::conj(c1) : c1) * V.func_ptr->data.c1[0];
+        if (inp.isreal()) {
+            mrcpp::multiply(prec, *out.CompD[comp], 1.0, *inp.CompD[comp], *V.CompD[0], adap, false, false, dagger);
+        } else {
+            mrcpp::multiply(prec, *out.CompC[comp], ComplexDouble(1.0), *inp.CompC[comp], *V_cplx, adap, false, false, dagger);
+        }
+    }
+    delete V_cplx;
 }
 
 } // namespace mrchem

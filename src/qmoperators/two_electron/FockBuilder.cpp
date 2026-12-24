@@ -383,7 +383,8 @@ OrbitalVector FockBuilder::buildHelmholtzArgumentZORA(OrbitalVector &Phi, Orbita
     RankZeroOperator &V = potential();
     RankZeroOperator &chi = *this->chi;
     RankZeroOperator &chi_m1 = *this->chi_inv;
-    RankZeroOperator operOne = 0.5 * tensor::dot(p(chi), p); 
+    RankOneOperator<3> dchi = p(chi); // evaluated here, shared by the gradient and the spin-orbit terms
+    RankZeroOperator operOne = 0.5 * tensor::dot(dchi, p);
 
     std::shared_ptr<RankZeroOperator> operThreePtr = nullptr;
 
@@ -408,29 +409,6 @@ OrbitalVector FockBuilder::buildHelmholtzArgumentZORA(OrbitalVector &Phi, Orbita
     operOne.setup(prec);
     operThree.setup(prec);
 
-    // Compute OrbitalVectors
-    Timer t_1;
-    OrbitalVector termOne = operOne(Phi);
-
-    mrcpp::print::time(2, "Computing gradient term", t_1);
-
-    Timer t_2;
-    OrbitalVector termTwo = V(Phi);
-
-    mrcpp::print::time(2, "Computing potential term", t_2);
-
-    // Compute transformed orbitals scaled by diagonal Fock elements
-    Timer t_3;
-    OrbitalVector epsPhi = orbital::deep_copy(Phi);
-    for (int i = 0; i < epsPhi.size(); i++) {
-        if (not mrcpp::mpi::my_func(epsPhi[i])) continue;
-        epsPhi[i].rescale(eps[i] / two_cc);
-    }
-    OrbitalVector termThree = operThree(epsPhi);
-    mrcpp::print::time(2, "Computing rescaled potential term", t_3);
-
-    //spin orbit coupling term, which would be identically 0 for scalar functions.
-    OrbitalVector termSO(Phi.size());
     int Ncomponents = 1;
     for (int i = 0; i < Phi.size(); i++) {
         if (!mrcpp::mpi::my_func(i)) continue;
@@ -438,67 +416,58 @@ OrbitalVector FockBuilder::buildHelmholtzArgumentZORA(OrbitalVector &Phi, Orbita
     }
     // same value on every rank, also on a worker that owns no orbital
     Ncomponents = mrcpp::mpi::allreduce_max(Ncomponents, mrcpp::mpi::comm_wrk);
-    if ((Ncomponents == 2) and isZora()) {
 
-        //Manually implementing the cross product appearing in the spin-orbit term
-        //NOTE! The multiplication by the Pauli matrices will need to be handled later,
-        //      during the application of the cross-product to the orbitals.
-        RankOneOperator<3> dchi = p(chi); // evaluated here, shared by the three operators
-        RankZeroOperator operSOX = 0.5 * dchi[1] * p[2] - 0.5 * dchi[2] * p[1];
-        operSOX.setup(prec);
-        RankZeroOperator operSOY = 0.5 * dchi[2] * p[0] - 0.5 * dchi[0] * p[2];
-        operSOY.setup(prec);
-        RankZeroOperator operSOZ = 0.5 * dchi[0] * p[1] - 0.5 * dchi[1] * p[0];
-        operSOZ.setup(prec);
-        // termSO_i = i sum_d sigma_d (operSO_d phi_i), one owned orbital and one direction at a time
-        ComplexDouble cmplx_i = {0.0, 1.0};
-        RankZeroOperator *operSO[3] = {&operSOX, &operSOY, &operSOZ};
-        for (int i = 0; i < Phi.size(); i++) {
-            if (not mrcpp::mpi::my_func(i)) continue;
+    // Spin-orbit term: i sum_d sigma_d (operSO_d phi), with the cross product written out
+    bool spin_orbit = (Ncomponents == 2) and isZora();
+    RankZeroOperator operSO[3];
+    if (spin_orbit) {
+        operSO[0] = 0.5 * dchi[1] * p[2] - 0.5 * dchi[2] * p[1];
+        operSO[1] = 0.5 * dchi[2] * p[0] - 0.5 * dchi[0] * p[2];
+        operSO[2] = 0.5 * dchi[0] * p[1] - 0.5 * dchi[1] * p[0];
+        for (auto &oper : operSO) oper.setup(prec);
+    }
+
+    Timer t_pot;
+    OrbitalVector termTwo = V(Phi);
+    mrcpp::print::time(2, "Computing potential term", t_pot);
+
+    // The remaining terms are built and freed one orbital at a time to save memory
+    Timer t_arg;
+    OrbitalVector out = orbital::param_copy(Phi);
+    for (int i = 0; i < Phi.size(); i++) {
+        if (not mrcpp::mpi::my_func(i)) continue;
+        Orbital arg = operOne(Phi[i]);
+        arg.add(1.0, termTwo[i]);
+        termTwo[i].free();
+
+        // Transformed orbital scaled by the diagonal Fock element
+        Orbital termThree = operThree(Phi[i]);
+        termThree.rescale(eps[i] / two_cc);
+        arg.add(1.0, termThree);
+        termThree.free();
+
+        if (spin_orbit) {
+            Orbital termSO;
             for (int d = 0; d < 3; d++) {
-                Orbital tmp = (*operSO[d])(Phi[i]);
+                Orbital tmp = operSO[d](Phi[i]);
                 mrcpp::apply_gamma(tmp, d + 1);
-                termSO[i].add(cmplx_i, tmp);
+                termSO.add({0.0, 1.0}, tmp);
             }
-            termSO[i].crop(prec);
+            termSO.crop(prec);
+            arg.add(1.0, termSO);
         }
-        operSOX.clear();
-        operSOY.clear();
-        operSOZ.clear();
+        arg.add(1.0, Psi[i]);
+
+        // chi^{-1} is defined as (kappa^{-1})-1 so we need to add the argument back
+        out[i] = chi_m1(arg);
+        out[i].add(1.0, arg);
     }
-
-    //What is this useful for? We don't use them at all.
-    auto normsOne = orbital::get_norms(termOne);
-    auto normsTwo = orbital::get_norms(termTwo);
-    auto normsThree = orbital::get_norms(termThree);
-    // auto normsSO = (Phi[0].Ncomp() > 1 ? orbital::get_norms(termSO) : DoubleVector(termSO.size(), 0.0)); //Don't know why we compute them norms, we don't use them later
-    auto normsPsi = orbital::get_norms(Psi);
-
-    // Add up all the terms
-    Timer t_add;
-    OrbitalVector arg = orbital::deep_copy(termOne);
-    for (int i = 0; i < arg.size(); i++) {
-        if (not mrcpp::mpi::my_func(arg[i])) continue;
-        arg[i].add(1.0, termTwo[i]);
-        arg[i].add(1.0, termThree[i]);
-        if ((Ncomponents > 1) and isZora()) arg[i].add(1.0, termSO[i]); //spin-orbit coupling. Is zero for scalar functions.
-        arg[i].add(1.0, Psi[i]);
-    }
-    mrcpp::print::time(2, "Adding contributions", t_add);
-
     operThree.clear();
     operOne.clear();
-
-    Timer t_kappa;
-    mrchem::OrbitalVector out = chi_m1(arg);
-    //for ZORA: chi^{-1} is defined as (kappa^{-1})-1 so we need to add the argument back
-    for (int i = 0; i < arg.size(); i++) {
-        if (not mrcpp::mpi::my_func(out[i])) continue;
-        out[i].add(1.0, arg[i]);
+    if (spin_orbit) {
+        for (auto &oper : operSO) oper.clear();
     }
-    // if (isZora()||isAZora()) {
-    // }
-    mrcpp::print::time(2, "Applying kappa inverse", t_kappa);
+    mrcpp::print::time(2, "Computing remaining terms", t_arg);
     return out;
 }
 
