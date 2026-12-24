@@ -1,5 +1,5 @@
 # H-like Br34+ (one 1s electron), two-component ZORA, finite nucleus, off-centre.
-# A 1s state has no spin-orbit splitting, so the 2c energy equals the 1c energy (-633.31716 at this precision).
+# A 1s state has no spin-orbit splitting, so the 2c energy equals the 1c energy (-633.31717 at this precision).
 
 world_prec = 1.0e-3
 world_size = 6

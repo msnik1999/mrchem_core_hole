@@ -384,7 +384,7 @@ OrbitalVector FockBuilder::buildHelmholtzArgumentZORA(OrbitalVector &Phi, Orbita
     RankZeroOperator &chi = *this->chi;
     RankZeroOperator &chi_m1 = *this->chi_inv;
     RankOneOperator<3> dchi = p(chi); // evaluated here, shared by the gradient and the spin-orbit terms
-    RankZeroOperator operOne = 0.5 * tensor::dot(dchi, p);
+    RankZeroOperator operOne = 0.5 * (dchi[0] * p[0] + dchi[1] * p[1] + dchi[2] * p[2]); // tensor::dot would copy dchi
 
     std::shared_ptr<RankZeroOperator> operThreePtr = nullptr;
 
@@ -427,18 +427,13 @@ OrbitalVector FockBuilder::buildHelmholtzArgumentZORA(OrbitalVector &Phi, Orbita
         for (auto &oper : operSO) oper.setup(prec);
     }
 
-    Timer t_pot;
-    OrbitalVector termTwo = V(Phi);
-    mrcpp::print::time(2, "Computing potential term", t_pot);
-
-    // The remaining terms are built and freed one orbital at a time to save memory
+    // All terms are built and freed one orbital at a time to save memory
     Timer t_arg;
     OrbitalVector out = orbital::param_copy(Phi);
     for (int i = 0; i < Phi.size(); i++) {
         if (not mrcpp::mpi::my_func(i)) continue;
         Orbital arg = operOne(Phi[i]);
-        arg.add(1.0, termTwo[i]);
-        termTwo[i].free();
+        arg.add(1.0, V(Phi[i]));
 
         // Transformed orbital scaled by the diagonal Fock element
         Orbital termThree = operThree(Phi[i]);
@@ -467,7 +462,7 @@ OrbitalVector FockBuilder::buildHelmholtzArgumentZORA(OrbitalVector &Phi, Orbita
     if (spin_orbit) {
         for (auto &oper : operSO) oper.clear();
     }
-    mrcpp::print::time(2, "Computing remaining terms", t_arg);
+    mrcpp::print::time(2, "Computing ZORA terms", t_arg);
     return out;
 }
 
