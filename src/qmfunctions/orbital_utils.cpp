@@ -1023,7 +1023,7 @@ void orbital::print(const OrbitalVector &Phi) {
  * Two components: alpha and beta orbitals are coupled and diagonalized together. The energies
  * are given in turn to the alpha and beta entries; they do not belong to single orbitals in Phi.
  * Kramers-restricted: the full matrix of the orbitals and their partners is diagonalized. Its eigenvalues
- * come in pairs, and one energy per pair is returned.
+ * come in pairs, and the mean of each pair is returned.
  *
  * @param F_mat: Fock matrix <phi_i|F|phi_j>
  * @param G_mat: coupling to the partners <K phi_i|F|phi_j>, only needed for Kramers-restricted orbitals
