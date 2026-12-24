@@ -1,0 +1,52 @@
+# Kr26+: 10 electrons (1s, 2s, 2p) in the bare field of the nucleus, two-component ZORA, finite nucleus, off-centre.
+# Spin-orbit coupling splits the 2p shell into 2p1/2 (2 spinors, next to 2s) and 2p3/2 (4 spinors), by 2.9 Eh.
+# Loose settings to save time: the levels are up to 0.13 Eh above the exact ones for a point nucleus
+# (-671.374, -166.360, -166.360, -163.413).
+
+world_prec = 1.0e-3
+world_size = 6
+world_unit = bohr
+
+MPI {
+  numerically_exact = true
+}
+
+Precisions {
+  nuclear_prec = 1.0e-4
+}
+
+Basis {
+  order = 5
+}
+
+WaveFunction {
+  method = core
+  spinor_components = 2
+  restricted = false
+  relativity = nzora
+  nuclear_model = finite_gaussian
+}
+
+Derivatives {
+  kinetic = abgv_55
+}
+
+Molecule {
+  charge = 26
+  multiplicity = 1
+$coords
+Kr  -1.0049617624541118  3.0156082112364135  0.3065648250709284
+$end
+}
+
+Properties {
+  dipole_moment = false
+}
+
+SCF {
+  guess_type = core_sz
+  kain = 5
+  max_iter = 10
+  orbital_thrs = 1.0e-2
+  energy_thrs = -1.0
+}

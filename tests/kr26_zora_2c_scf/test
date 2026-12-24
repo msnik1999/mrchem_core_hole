@@ -1,0 +1,26 @@
+#!/usr/bin/env python3
+
+import sys
+from pathlib import Path
+
+sys.path.append(str(Path(__file__).resolve().parents[1]))
+
+from tester import *  # isort:skip
+
+options = script_cli()
+
+SCF_CONVERGED = ("output", "scf_calculation", "success")
+ORBITAL_ENERGIES = ("output", "properties", "orbital_energies", "energy")
+
+# Without the spin-orbit term in the Helmholtz argument E_el changes by 2.0e-5, with the wrong sign by 6.0e-5 (relative)
+filters = {
+    SCF_CONVERGED:    abs_tolerance(1.0e-10),
+    E_KIN:            rel_tolerance(2.0e-6),
+    E_EN:             rel_tolerance(2.0e-6),
+    E_EL:             rel_tolerance(2.0e-6),
+    ORBITAL_ENERGIES: rel_tolerance(5.0e-6),
+}
+
+ierr = run(options, input_file="kr", filters=filters)
+
+sys.exit(ierr)
