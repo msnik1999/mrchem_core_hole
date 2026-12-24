@@ -1,7 +1,8 @@
 # Kr26+: 10 electrons (1s, 2s, 2p) in the bare field of the nucleus, two-component ZORA, finite nucleus, off-centre.
 # Spin-orbit coupling splits the 2p shell into 2p1/2 (2 spinors, next to 2s) and 2p3/2 (4 spinors), by 2.9 Eh.
-# Loose settings to save time: the levels are up to 0.13 Eh above the exact ones for a point nucleus
-# (-671.374, -166.360, -166.360, -163.413).
+# Loose settings to save time: the run stops after 2 cycles and is not converged. The levels are up to 0.13 Eh above the
+# exact ones for a point nucleus (-671.374, -166.360, -166.360, -163.413). A changed initial guess or number of cycles
+# therefore also changes the results.
 
 world_prec = 1.0e-3
 world_size = 6

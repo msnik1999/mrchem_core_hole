@@ -12,7 +12,8 @@ options = script_cli()
 SCF_CONVERGED = ("output", "scf_calculation", "success")
 ORBITAL_ENERGIES = ("output", "properties", "orbital_energies", "energy")
 
-# Without the spin-orbit term in the Helmholtz argument E_el changes by 2.0e-5, with the wrong sign by 6.0e-5 (relative)
+# Relative changes without the spin-orbit term in the Helmholtz argument / with its sign reversed:
+# E_el 2.0e-5 / 6.0e-5, 2p1/2 level 2.0e-4 / 4.3e-4. The orbital energies are the most sensitive check.
 filters = {
     SCF_CONVERGED:    abs_tolerance(1.0e-10),
     E_KIN:            rel_tolerance(2.0e-6),
