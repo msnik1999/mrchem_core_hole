@@ -1078,7 +1078,7 @@ DoubleVector orbital::calc_eigenvalues(const OrbitalVector &Phi, const ComplexMa
  * @param B_mat: overlap with the partners <K phi_i|phi_j>
  *
  * B_mat is not exactly zero: the orthonormalization truncates corrections below the precision. Neglecting it gives
- * an error of about |epsilon * B_mat|, which can be as large as the spin-orbit splitting of light elements.
+ * an error of about |epsilon * B_mat|, e.g. 1e-3 Eh in the 2p levels of Ne with an overlap of 1e-4.
  * The eigenvalues come in pairs, and the mean of each pair is returned.
  */
 DoubleVector orbital::calc_kramers_eigenvalues(const ComplexMatrix &F_mat, const ComplexMatrix &G_mat, const ComplexMatrix &S_mat, const ComplexMatrix &B_mat) {
@@ -1086,6 +1086,8 @@ DoubleVector orbital::calc_kramers_eigenvalues(const ComplexMatrix &F_mat, const
     ComplexMatrix F_full(2 * N, 2 * N), S_full(2 * N, 2 * N);
     F_full << F_mat, G_mat.adjoint(), G_mat, F_mat.conjugate();
     S_full << S_mat, B_mat.adjoint(), B_mat, S_mat.conjugate();
+    double s_min = Eigen::SelfAdjointEigenSolver<ComplexMatrix>(S_full, Eigen::EigenvaluesOnly).eigenvalues()(0);
+    if (s_min < mrcpp::MachineZero) MSG_ABORT("Orbitals are empty or linearly dependent"); // not detected below
     Eigen::GeneralizedSelfAdjointEigenSolver<ComplexMatrix> es(F_full, S_full, Eigen::EigenvaluesOnly);
     if (es.info() != Eigen::Success) MSG_ABORT("Could not diagonalize the Fock matrix");
     DoubleVector epsilon(N);

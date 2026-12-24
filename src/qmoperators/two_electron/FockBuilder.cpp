@@ -333,7 +333,9 @@ DoubleVector FockBuilder::calcKramersEnergies(OrbitalVector &Phi, const ComplexM
     if (not orbital::is_kramers_restricted(Phi)) return DoubleVector();
     OrbitalVector KPhi = orbital::kramers_partners(Phi);
     ComplexMatrix G_mat = (*this)(KPhi, Phi);
-    return orbital::calc_kramers_eigenvalues(F_mat, G_mat, orbital::calc_overlap_matrix(Phi), orbital::calc_overlap_matrix(KPhi, Phi));
+    ComplexMatrix S_mat = orbital::calc_overlap_matrix(Phi);
+    ComplexMatrix B_mat = orbital::calc_overlap_matrix(KPhi, Phi);
+    return orbital::calc_kramers_eigenvalues(F_mat, G_mat, S_mat, B_mat);
 }
 
 //Deprecated / dead code, should be removed

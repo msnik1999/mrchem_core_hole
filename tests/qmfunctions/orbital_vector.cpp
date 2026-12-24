@@ -306,26 +306,20 @@ TEST_CASE("OrbitalVector", "[orbital_vector]") {
         }
 
         SECTION("orbital energies of a Kramers-restricted set") {
-            // mix three orbitals of known energy and their partners: W = [[A, -B*], [B, A*]] is unitary (Cayley transform of X)
-            ComplexMatrix a(3, 3), b(3, 3);
+            // orbitals phi = [chi, K chi] W of three orbitals chi of known energy. W mixes in the partners and is not unitary,
+            // so the phi overlap with each other and with the partners. K phi = [chi, K chi] times the right half of W.
+            ComplexMatrix P(3, 3), Q(3, 3), W(6, 6);
             for (int i = 0; i < 3; i++) {
                 for (int j = 0; j < 3; j++) {
-                    a(i, j) = ComplexDouble(0.2 * (i - j), 0.3 / (1.0 + i + j));           // anti-Hermitian
-                    b(i, j) = ComplexDouble(0.4 / (1.0 + i + j), 0.1 * (i + 1) * (j + 1)); // symmetric
+                    P(i, j) = ComplexDouble((i == j) ? 1.0 : 0.1 * (i - j), 0.2 / (1.0 + i + j));
+                    Q(i, j) = ComplexDouble(0.3 / (1.0 + i + 2 * j), 0.05 * (i + 1) * (j + 1));
                 }
             }
-            ComplexMatrix X(6, 6);
-            X << a, -b.conjugate(), b, a.conjugate();
-            ComplexMatrix Id = ComplexMatrix::Identity(6, 6);
-            ComplexMatrix W = (Id - X).inverse() * (Id + X);
+            W << P, -Q.conjugate(), Q, P.conjugate();
             DoubleVector energies(6);
             energies << -3.0, -2.0, -0.5, -3.0, -2.0, -0.5;
             ComplexMatrix F_full = W.adjoint() * energies.asDiagonal() * W;
-
-            // orbitals that overlap with each other and with the partners: S_full = T^2 with a small change T - 1 of the same structure
-            ComplexMatrix T = Id + 0.05 * (W + W.adjoint());
-            F_full = (T * F_full * T).eval();
-            ComplexMatrix S_full = T * T;
+            ComplexMatrix S_full = W.adjoint() * W;
 
             // F = <phi_i|F|phi_j>, G = <K phi_i|F|phi_j>, S = <phi_i|phi_j>, B = <K phi_i|phi_j>
             ComplexMatrix F = F_full.topLeftCorner(3, 3), G = F_full.bottomLeftCorner(3, 3);
@@ -335,6 +329,7 @@ TEST_CASE("OrbitalVector", "[orbital_vector]") {
             DoubleVector eps = calc_kramers_eigenvalues(F, G, S, B);
             REQUIRE((eps - energies.head(3)).norm() < 1.0e-12);
         }
+
         SECTION("Gram-Schmidt orthonormalize") {
             orthogonalize(prec, Phi);
             normalize(Phi);
