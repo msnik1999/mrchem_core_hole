@@ -433,7 +433,10 @@ OrbitalVector FockBuilder::buildHelmholtzArgumentZORA(OrbitalVector &Phi, Orbita
     for (int i = 0; i < Phi.size(); i++) {
         if (not mrcpp::mpi::my_func(i)) continue;
         Orbital arg = operOne(Phi[i]);
-        arg.add(1.0, V(Phi[i]));
+
+        Orbital termTwo = V(Phi[i]);
+        arg.add(1.0, termTwo);
+        termTwo.free();
 
         // Transformed orbital scaled by the diagonal Fock element
         Orbital termThree = operThree(Phi[i]);
