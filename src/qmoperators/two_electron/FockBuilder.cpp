@@ -322,14 +322,18 @@ ComplexMatrix FockBuilder::operator()(OrbitalVector &bra, OrbitalVector &ket) {
     return T_mat + V_mat;
 }
 
-/** @brief Coupling to the Kramers partners G_ij = <K phi_i|F|phi_j>, empty if Phi is not Kramers-restricted
+/** @brief Orbital energies including the coupling to the Kramers partners, empty if Phi is not Kramers-restricted
+ *
+ * @param Phi: orbitals
+ * @param F_mat: Fock matrix of the same orbitals, i.e. before they are rotated
  *
  * The operator must be set up. MPI: collective, must be called by all workers.
  */
-ComplexMatrix FockBuilder::calcKramersCoupling(OrbitalVector &Phi) {
-    if (not orbital::is_kramers_restricted(Phi)) return ComplexMatrix();
+DoubleVector FockBuilder::calcKramersEnergies(OrbitalVector &Phi, const ComplexMatrix &F_mat) {
+    if (not orbital::is_kramers_restricted(Phi)) return DoubleVector();
     OrbitalVector KPhi = orbital::kramers_partners(Phi);
-    return (*this)(KPhi, Phi);
+    ComplexMatrix G_mat = (*this)(KPhi, Phi);
+    return orbital::calc_kramers_eigenvalues(F_mat, G_mat, orbital::calc_overlap_matrix(Phi), orbital::calc_overlap_matrix(KPhi, Phi));
 }
 
 //Deprecated / dead code, should be removed

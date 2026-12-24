@@ -306,10 +306,6 @@ TEST_CASE("OrbitalVector", "[orbital_vector]") {
         }
 
         SECTION("orbital energies of a Kramers-restricted set") {
-            OrbitalVector Chi;
-            for (int i = 0; i < 3; i++) Chi.push_back(Orbital(SPIN::Paired, 2));
-            Chi.distribute();
-
             // mix three orbitals of known energy and their partners: W = [[A, -B*], [B, A*]] is unitary (Cayley transform of X)
             ComplexMatrix a(3, 3), b(3, 3);
             for (int i = 0; i < 3; i++) {
@@ -326,11 +322,17 @@ TEST_CASE("OrbitalVector", "[orbital_vector]") {
             energies << -3.0, -2.0, -0.5, -3.0, -2.0, -0.5;
             ComplexMatrix F_full = W.adjoint() * energies.asDiagonal() * W;
 
-            // F = <phi_i|F|phi_j> and G = <K phi_i|F|phi_j>
-            ComplexMatrix F = F_full.topLeftCorner(3, 3);
-            ComplexMatrix G = F_full.bottomLeftCorner(3, 3);
+            // orbitals that overlap with each other and with the partners: S_full = T^2 with a small change T - 1 of the same structure
+            ComplexMatrix T = Id + 0.05 * (W + W.adjoint());
+            F_full = (T * F_full * T).eval();
+            ComplexMatrix S_full = T * T;
+
+            // F = <phi_i|F|phi_j>, G = <K phi_i|F|phi_j>, S = <phi_i|phi_j>, B = <K phi_i|phi_j>
+            ComplexMatrix F = F_full.topLeftCorner(3, 3), G = F_full.bottomLeftCorner(3, 3);
+            ComplexMatrix S = S_full.topLeftCorner(3, 3), B = S_full.bottomLeftCorner(3, 3);
             REQUIRE(G.norm() > 1.0e-1);
-            DoubleVector eps = calc_eigenvalues(Chi, F, G);
+            REQUIRE(B.norm() > 1.0e-2);
+            DoubleVector eps = calc_kramers_eigenvalues(F, G, S, B);
             REQUIRE((eps - energies.head(3)).norm() < 1.0e-12);
         }
         SECTION("Gram-Schmidt orthonormalize") {

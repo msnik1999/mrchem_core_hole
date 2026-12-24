@@ -98,7 +98,7 @@ public:
 
     SCFEnergy trace(OrbitalVector &Phi, const Nuclei &nucs);
     ComplexMatrix operator()(OrbitalVector &bra, OrbitalVector &ket);
-    ComplexMatrix calcKramersCoupling(OrbitalVector &Phi);
+    DoubleVector calcKramersEnergies(OrbitalVector &Phi, const ComplexMatrix &F_mat);
     ComplexMatrix kineticMatrix(OrbitalVector &bra, OrbitalVector &ket);
     ComplexMatrix potentialMatrix(OrbitalVector &bra, OrbitalVector &ket);
 

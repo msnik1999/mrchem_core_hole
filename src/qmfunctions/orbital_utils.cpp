@@ -1022,15 +1022,11 @@ void orbital::print(const OrbitalVector &Phi) {
  * One component: the paired, alpha and beta blocks are diagonalized separately.
  * Two components: alpha and beta orbitals are coupled and diagonalized together. The energies
  * are given in turn to the alpha and beta entries; they do not belong to single orbitals in Phi.
- * Kramers-restricted: the full matrix of the orbitals and their partners is diagonalized. Its eigenvalues
- * come in pairs, and the mean of each pair is returned.
- *
- * @param F_mat: Fock matrix <phi_i|F|phi_j>
- * @param G_mat: coupling to the partners <K phi_i|F|phi_j>, only needed for Kramers-restricted orbitals
+ * Not for Kramers-restricted orbitals (all paired): see calc_kramers_eigenvalues.
  *
  * MPI: collective, must be called by all workers.
  */
-DoubleVector orbital::calc_eigenvalues(const OrbitalVector &Phi, const ComplexMatrix &F_mat, const ComplexMatrix &G_mat) {
+DoubleVector orbital::calc_eigenvalues(const OrbitalVector &Phi, const ComplexMatrix &F_mat) {
     if (F_mat.cols() != Phi.size()) MSG_ABORT("Invalid Fock matrix");
     if (not orbital::orbital_vector_is_sane(Phi)) MSG_ABORT("Insane orbital vector");
 
@@ -1038,16 +1034,6 @@ DoubleVector orbital::calc_eigenvalues(const OrbitalVector &Phi, const ComplexMa
     int np = orbital::size_paired(Phi);
     int na = orbital::size_alpha(Phi);
     int nb = orbital::size_beta(Phi);
-    if (orbital::is_kramers_restricted(Phi)) {
-        if (G_mat.rows() != np or G_mat.cols() != np) MSG_ABORT("Coupling to the Kramers partners is missing");
-        Timer timer;
-        ComplexMatrix F_full(2 * np, 2 * np);
-        F_full << F_mat, G_mat.adjoint(), G_mat, F_mat.conjugate();
-        Eigen::SelfAdjointEigenSolver<ComplexMatrix> es(F_full);
-        for (int i = 0; i < np; i++) epsilon(i) = 0.5 * (es.eigenvalues()(2 * i) + es.eigenvalues()(2 * i + 1));
-        mrcpp::print::time(1, "Diagonalize Fock matrix", timer);
-        return epsilon;
-    }
     if (np > 0) {
         Timer timer;
         Eigen::SelfAdjointEigenSolver<ComplexMatrix> es(np);
@@ -1081,6 +1067,29 @@ DoubleVector orbital::calc_eigenvalues(const OrbitalVector &Phi, const ComplexMa
         epsilon.segment(np + na, nb) = es.eigenvalues();
         mrcpp::print::time(1, "Diagonalize Fock matrix (beta)", timer);
     }
+    return epsilon;
+}
+
+/** @brief Orbital energies of a Kramers-restricted set, from the full matrix of the orbitals and their partners
+ *
+ * @param F_mat: Fock matrix <phi_i|F|phi_j>
+ * @param G_mat: coupling to the partners <K phi_i|F|phi_j>
+ * @param S_mat: overlap <phi_i|phi_j>
+ * @param B_mat: overlap with the partners <K phi_i|phi_j>
+ *
+ * B_mat is not exactly zero: the orthonormalization truncates corrections below the precision. Neglecting it gives
+ * an error of about |epsilon * B_mat|, which can be as large as the spin-orbit splitting of light elements.
+ * The eigenvalues come in pairs, and the mean of each pair is returned.
+ */
+DoubleVector orbital::calc_kramers_eigenvalues(const ComplexMatrix &F_mat, const ComplexMatrix &G_mat, const ComplexMatrix &S_mat, const ComplexMatrix &B_mat) {
+    int N = F_mat.rows();
+    ComplexMatrix F_full(2 * N, 2 * N), S_full(2 * N, 2 * N);
+    F_full << F_mat, G_mat.adjoint(), G_mat, F_mat.conjugate();
+    S_full << S_mat, B_mat.adjoint(), B_mat, S_mat.conjugate();
+    Eigen::GeneralizedSelfAdjointEigenSolver<ComplexMatrix> es(F_full, S_full, Eigen::EigenvaluesOnly);
+    if (es.info() != Eigen::Success) MSG_ABORT("Could not diagonalize the Fock matrix");
+    DoubleVector epsilon(N);
+    for (int i = 0; i < N; i++) epsilon(i) = 0.5 * (es.eigenvalues()(2 * i) + es.eigenvalues()(2 * i + 1));
     return epsilon;
 }
 

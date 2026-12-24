@@ -275,7 +275,7 @@ json GroundStateSolver::optimize(Molecule &mol, FockBuilder &F) {
 
     int nIter = 0;
     bool converged = false;
-    ComplexMatrix G_mat; // coupling to the Kramers partners, only for the final orbital energies
+    DoubleVector eps_kramers = mol.getOrbitalEnergies().getEpsilon(); // from the guess, in case there is no cycle
     json_out["cycles"] = {};
     while (nIter++ < this->maxIter or this->maxIter < 0) {
         json json_cycle;
@@ -372,20 +372,18 @@ json GroundStateSolver::optimize(Molecule &mol, FockBuilder &F) {
         json_cycle["energy_total"] = E_n.getTotalEnergy();
         json_cycle["energy_update"] = err_p;
 
-        // Last cycle: must be computed with the same orbitals as F_mat, so before the rotation
-        if (converged or nIter == this->maxIter) G_mat = F.calcKramersCoupling(Phi_n);
+        // Final orbital energies of Kramers-restricted orbitals: need the operator, and the orbitals of F_mat
+        if (converged or nIter == this->maxIter) eps_kramers = F.calcKramersEnergies(Phi_n, F_mat);
 
         // Rotate orbitals
-        ComplexMatrix U_mat;
         if (needLocalization(nIter, converged)) {
-            U_mat = orbital::localize(orb_prec, Phi_n, F_mat);
-        } else if (needDiagonalization(nIter, converged)) {
-            U_mat = orbital::diagonalize(orb_prec, Phi_n, F_mat);
-        }
-        if (U_mat.size() > 0) {
+            ComplexMatrix U_mat = orbital::localize(orb_prec, Phi_n, F_mat);
             F.rotate(U_mat);
             kain.clear();
-            if (G_mat.size() > 0) G_mat = U_mat.transpose() * G_mat * U_mat; // K phi rotates with conj(U)
+        } else if (needDiagonalization(nIter, converged)) {
+            ComplexMatrix U_mat = orbital::diagonalize(orb_prec, Phi_n, F_mat);
+            F.rotate(U_mat);
+            kain.clear();
         }
 
         // Save checkpoint file
@@ -417,7 +415,7 @@ json GroundStateSolver::optimize(Molecule &mol, FockBuilder &F) {
     mrcpp::print::header(1, "Computing orbital energies");
     OrbitalEnergies &eps = mol.getOrbitalEnergies();
     eps.getOccupation() = orbital::get_occupations(Phi_n);
-    if (this->maxIter != 0) eps.getEpsilon() = orbital::calc_eigenvalues(Phi_n, F_mat, G_mat); // else keep those of the guess
+    eps.getEpsilon() = orbital::is_kramers_restricted(Phi_n) ? eps_kramers : orbital::calc_eigenvalues(Phi_n, F_mat);
     eps.getSpin() = orbital::get_spins(Phi_n);
     mrcpp::print::footer(1, t_eps, 2);
 

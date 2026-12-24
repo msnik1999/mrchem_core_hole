@@ -90,7 +90,8 @@ IntVector get_spins(const OrbitalVector &Phi);
 DoubleVector get_occupations(const OrbitalVector &Phi);
 DoubleVector get_norms(const OrbitalVector &Phi);
 DoubleVector get_squared_norms(const OrbitalVector &Phi);
-DoubleVector calc_eigenvalues(const OrbitalVector &Phi, const ComplexMatrix &F_mat, const ComplexMatrix &G_mat = ComplexMatrix());
+DoubleVector calc_eigenvalues(const OrbitalVector &Phi, const ComplexMatrix &F_mat);
+DoubleVector calc_kramers_eigenvalues(const ComplexMatrix &F_mat, const ComplexMatrix &G_mat, const ComplexMatrix &S_mat, const ComplexMatrix &B_mat);
 ComplexVector get_integrals(const OrbitalVector &Phi);
 
 void print(const OrbitalVector &Phi);
