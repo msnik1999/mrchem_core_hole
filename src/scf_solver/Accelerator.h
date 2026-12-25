@@ -28,6 +28,8 @@
 #include <deque>
 #include <vector>
 
+#include <nlohmann/json.hpp>
+
 #include "mrchem.h"
 
 #include "qmfunctions/Orbital.h"
@@ -78,6 +80,7 @@ public:
 
     void rotate(const ComplexMatrix &U, bool all = true);
     void printSizeNodes() const;
+    const nlohmann::json &getMeasurement() const { return this->measurement; } // kain-measure: history, coefficients, singular values of A
 
 protected:
     int pl{0};        ///< Local print level, relative to global Printer
@@ -88,6 +91,7 @@ protected:
     std::vector<ComplexMatrix> A; ///< Vector of A matrices
     std::vector<ComplexVector> b; ///< Vector of b vectors
     std::vector<ComplexVector> c; ///< Vector of c vectors
+    nlohmann::json measurement;   // kain-measure
 
     std::deque<OrbitalVector> orbitals;  ///< Orbital history
     std::deque<OrbitalVector> dOrbitals; ///< Orbital update history

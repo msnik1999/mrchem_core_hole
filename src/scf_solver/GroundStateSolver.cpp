@@ -309,7 +309,25 @@ json GroundStateSolver::optimize(Molecule &mol, FockBuilder &F) {
         OrbitalVector dPhi_n = orbital::add(1.0, Phi_np1, -1.0, Phi_n);
         Phi_np1.clear();
 
+        // kain-measure: step before and after KAIN, per orbital, and its rotation among the occupied orbitals (anti-Hermitian part of <Phi_n|dPhi_n>)
+        auto to_vec = [](const DoubleVector &v) { return std::vector<double>(v.data(), v.data() + v.size()); };
+        auto rotation = [&]() {
+            ComplexMatrix S = orbital::calc_overlap_matrix(Phi_n, dPhi_n);
+            return (0.5 * (S - S.adjoint())).norm();
+        };
+        DoubleVector nodes = DoubleVector::Zero(Phi_n.size());
+        for (int i = 0; i < Phi_n.size(); i++)
+            if (mrcpp::mpi::my_func(Phi_n[i])) nodes(i) = Phi_n[i].getNNodes();
+        mrcpp::mpi::allreduce_vector(nodes, mrcpp::mpi::comm_wrk);
+        json_cycle["orb_prec"] = orb_prec;
+        json_cycle["nodes"] = to_vec(nodes);
+        json_cycle["bare_step"] = to_vec(orbital::get_norms(dPhi_n));
+        json_cycle["bare_rotation"] = rotation();
+
         kain.accelerate(orb_prec, Phi_n, dPhi_n);
+        json_cycle["kain"] = kain.getMeasurement();
+        json_cycle["kain_step"] = to_vec(orbital::get_norms(dPhi_n));
+        json_cycle["kain_rotation"] = rotation();
 
         // Compute errors
         errors = orbital::get_norms(dPhi_n);

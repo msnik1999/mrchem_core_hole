@@ -207,9 +207,16 @@ void Accelerator::accelerate(double prec, OrbitalVector &Phi, OrbitalVector &dPh
     this->push_back(Phi, dPhi, F, dF);
 
     int nHistory = this->orbitals.size() - 1;
+    this->measurement = {{"history", nHistory}};
     if (nHistory > this->minHistory) {
         setupLinearSystem();
         solveLinearSystem();
+        for (size_t n = 0; n < this->A.size(); n++) { // kain-measure
+            DoubleVector sv = Eigen::JacobiSVD<ComplexMatrix>(this->A[n]).singularValues();
+            DoubleVector re = this->c[n].real();
+            this->measurement["singular_values"].push_back(std::vector<double>(sv.data(), sv.data() + sv.size()));
+            this->measurement["coefficients"].push_back(std::vector<double>(re.data(), re.data() + re.size()));
+        }
         // Overwrites (Phi, dPhi, F, dF) with new guess
         expandSolution(prec, Phi, dPhi, F, dF);
         clearLinearSystem();
