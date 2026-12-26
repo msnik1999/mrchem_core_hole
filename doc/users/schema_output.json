@@ -126,6 +126,7 @@
           "energy_total": float,             # Current total energy
           "energy_update": float,            # Current energy update
           "mo_residual": float,              # Current orbital residual
+          "mo_residual_bare": float,         # Current orbital residual without KAIN
           "wall_time": float,                # Wall time (sec) for SCF cycle
           "energy_terms": {                  # Energy contributions
             "E_kin": float,                  # Kinetic energy

@@ -61,4 +61,6 @@ private:
     std::vector<double> scaling;
 };
 
+bool is_kain_step_noise(const std::vector<double> &steps, double kain_step, double prec);
+
 } // namespace mrchem

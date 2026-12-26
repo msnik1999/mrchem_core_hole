@@ -258,6 +258,8 @@ json GroundStateSolver::optimize(Molecule &mol, FockBuilder &F) {
 
     auto scaling = std::vector<double>(Phi_n.size(), 1.0);
     KAIN kain(this->history, 0, false, scaling);
+    std::vector<double> steps; // norm of the orbital update before KAIN, for all cycles with the current precision
+    double steps_prec = -1.0;
 
     DoubleVector errors = DoubleVector::Ones(Phi_n.size());
     double err_o = errors.maxCoeff();
@@ -309,10 +311,23 @@ json GroundStateSolver::optimize(Molecule &mol, FockBuilder &F) {
         OrbitalVector dPhi_n = orbital::add(1.0, Phi_np1, -1.0, Phi_n);
         Phi_np1.clear();
 
+        DoubleVector errors_bare = orbital::get_norms(dPhi_n);
+        if (orb_prec != steps_prec) steps.clear();
+        steps_prec = orb_prec;
+        steps.push_back(errors_bare.norm());
+        mrcpp::print::value(1, "Orbital update before KAIN", steps.back(), "(abs)", 5);
+        json_cycle["mo_residual_bare"] = steps.back();
+
         kain.accelerate(orb_prec, Phi_n, dPhi_n);
 
         // Compute errors
         errors = orbital::get_norms(dPhi_n);
+        if (is_kain_step_noise(steps, errors.norm(), orb_prec)) {
+            mrcpp::print::value(1, "Rejected KAIN update", errors.norm(), "(abs)", 5);
+            kain.copyOrbitalUpdates(dPhi_n, 0);
+            kain.clear();
+            errors = errors_bare;
+        }
         err_o = errors.maxCoeff();
         err_t = errors.norm();
         json_cycle["mo_residual"] = err_t;

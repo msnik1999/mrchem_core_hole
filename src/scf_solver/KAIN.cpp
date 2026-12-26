@@ -211,4 +211,32 @@ void KAIN::expandSolution(double prec, OrbitalVector &Phi, OrbitalVector &dPhi, 
     mrcpp::print::time(this->pl + 2, "Expand solution", t_tot);
 }
 
+/** @brief Test if KAIN only extrapolates numerical noise
+ *
+ * @param steps: Norm of the orbital update without KAIN, for all cycles so far with the current precision
+ * @param kain_step: Norm of the orbital update from KAIN in the last cycle
+ * @param prec: Precision of the orbitals
+ *
+ * KAIN extrapolates from the differences between the last cycles. When the SCF has reached the limit
+ * of the numerical precision, these differences are noise, and the KAIN steps grow from cycle to cycle.
+ * Long KAIN steps are normal while the SCF still converges, so a step is only noise if it is more than
+ * three times as long as the one without KAIN, and the SCF is at the limit of the precision:
+ *  - the update without KAIN is as small as the precision, or
+ *  - it is small and has not become clearly smaller for three cycles.
+ */
+bool is_kain_step_noise(const std::vector<double> &steps, double kain_step, double prec) {
+    if (steps.empty() or kain_step <= 3.0 * steps.back()) return false;
+
+    int stale = 0; // cycles since the last clear progress
+    double best = steps.front();
+    for (int n = 1; n < steps.size(); n++) {
+        stale++;
+        if (steps[n] < 0.8 * best) {
+            best = steps[n];
+            stale = 0;
+        }
+    }
+    return steps.back() < 3.0 * prec or (stale >= 3 and steps.back() < 100.0 * prec);
+}
+
 } // namespace mrchem
